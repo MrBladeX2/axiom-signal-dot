@@ -1,0 +1,138 @@
+# Axiom Signal Dot v2.2
+
+A persistent side-panel dot for the coin you are viewing on **Axiom, GMGN, Terminal (Padre), Photon, BullX or DexScreener**: green BUY, amber WAIT, and (only when you press Holding) HOLD / WATCH / SELL / BUY MORE.
+It reads public market data only. No API key needed, no login, no wallet, no trades, and it never reads or touches any paper-trading extension (Simora included).
+
+## Install or upgrade
+1. Replace the old folder's files with this folder (or load this one fresh). Chrome will ask you to approve the added sites (GMGN, Terminal, Photon, BullX, DexScreener); click Enable.
+2. `chrome://extensions` > **Developer mode** > **Load unpacked** (or the reload arrow if upgrading). Chrome 116 or newer.
+3. Open a coin on Axiom, click the toolbar icon. Your old settings carry over; new ones start at sensible defaults.
+4. **To move it to a PC:** open the panel and tap **Make a zip**. The page it opens reads these files and downloads `axiom-signal-dot.zip`; send that file to your PC, unzip it, and load the folder with **Load unpacked**. If your browser cannot save the zip there, the same page offers a single HTML file to open on the PC instead.
+
+## New in 2.2: one pooled learner, pump explanations, mistake review
+- **One learner for every coin.** When you open a coin, its last 1000 one-minute candles are labelled once (stop = 2.5 x its 1m ATR%, kept 8-30%; target = 1.5 x the stop; 10 candles to act; pump = a 30% rise within 10 minutes). The samples from all coins you open are pooled in `learn_samples` (rolled at 20,000) and a logistic model is refitted every 5 minutes while the panel is open, when 100 or more samples are new. It is the same fit as `train.py`, in JavaScript.
+- **It only counts while it passes the held-out gate.** The first 70% of time trains, the last 30% tests, with a 10-candle gap at the cut. Same bar as `train.py`: AUC at least 0.55, and the top-10% picks must clear the cost bar on the test period. A side that fails is ignored. If the learner does not pass a side, `model.json` is used for it if it passes; otherwise nothing.
+- **It learns from being wrong.** Each BUY and SELL journal entry stores the 14-feature snapshot at signal time, and once the following 10 candles are labelled, a BUY whose label is "stop first" counts as a mistake. The mistake card shows failed BUYs out of all BUYs and the features that most separate failed from worked BUYs (at least 20 of each). Bot BUYs are deliberately **not** up-weighted: they are a biased subset, so weighting them would train the learner on the bot's own choices and contaminate the test.
+- **Pump explanations, not predictions.** Each pump run gets one event, described by the 14 features on the candle before it: how far above (or below) the normal level they are, and how many pumps fall in the top (or bottom) fifth against 20% normal. Shown only with 30 pumps pooled; before that the card counts them.
+- **The model group only.** The learner still moves only the `model` group (+/-12), never the BUY threshold. The per-coin model is gone: it could only ever see one coin's chart.
+- **Journal BUY results are net of cost**: 2% round trip plus 2x the price-impact estimate for your position size.
+- **Holding alerts with the panel closed.** While a coin is held, a `chrome.alarms` check runs every 30 s (Chrome 120+; on older versions Chrome stretches it to a minute) and notifies a SELL. Hard exits can be about 30 s late in the background, and a soft SELL needs two checks. This needs the `alarms` and `notifications` permissions (already in the manifest) and a 128 px icon at `icons/icon128.png` for the notification itself; without that file the extension still loads and the notification simply has no icon.
+
+## New in 2.1: fixes for SELL-then-pump, BUY MORE, more sites
+**Why SELL could fire right before a pump.** Three things in 2.0 could sell the bottom of a shakeout: one-tick spikes triggered exits at once, the 60-second flow reading stayed negative for a minute after buyers had already stepped back in, and one big sell counted as a dump even when price barely moved. 2.1 changes that:
+- **Hard vs soft exits.** Hard exits still fire instantly: liquidity pulled or rugged, a 20% crash in 15 s, a whale dump while price is falling, a stop blown through by 50%. Soft exits (stop loss, break-even, trailing stop, bearish score, profit exhaustion, a whale sell with no price damage) must last the **SELL confirmation** time (Settings: Instant / 3 s default / 6 s). While it counts down the dot is amber and says so.
+- **Absorption check.** A soft SELL is held back (amber, with the reason) while buyers are stepping in over the last 15 s and price is ticking up. It stops holding back once the loss reaches 1.25x your stop distance.
+- **BUY MORE (option, on by default).** If a SELL fired and, within 5 minutes, price is up at least 5% from where it fired (or 1.5x the coin's 1m ATR, whichever is larger) with buyers behind it, the dot says **BUY MORE** and explains why. It never appears after a hard exit (a rug is not a shakeout). Turn it off in Settings.
+- **The journal now follows every SELL for 60 s.** The panel shows how often a SELL was followed by a +5% pump, and suggests the 6-second confirmation if that happens often (8+ SELLs, 25%+ reversed). That gives you the real number for "it pumps right after SELL" instead of a feeling.
+- **BUY is steadier.** A BUY must hold for 2 s (Aggressive: none, Cautious: 3 s) and, once shown, stays through small dips (10 points below the bar) instead of flickering. Sellers hitting it right now, a stale feed or one lone factor still cancel it at once.
+- **More sites.** Axiom, GMGN (`/sol/token/...`), Terminal (`trade.padre.gg`), plus Photon, BullX NEO and DexScreener, the sites the main paper-trading extensions run on. The coin is read from the address bar by the background worker, so it also works on pages that were open before the extension loaded. Chrome will ask you to approve the new sites once after you update.
+
+## What was new in v2
+| Before | Now |
+|---|---|
+| One source: DexScreener 5-minute counts | Three sources on their own clocks (below), each with its own rate-limit budget and back-off |
+| Buy share from trade *counts* | Real trades from GeckoTerminal: dollars bought vs sold over 15s / 1m / 5m, unique buyers vs sellers, whale sells and buys |
+| The chart factors needed about a minute of polling and the forecast 16 minutes of history | 120 one-minute candles are loaded the moment you open a coin, so EMAs, RSI, ATR and the forecast work straight away |
+| Fixed score of about +/-14 | Score -100..+100 from six capped factor groups; BUY needs the threshold **and** two groups agreeing **and** no dump in progress |
+| Fixed stop and trailing stop | Volatility-aware trailing stop, break-even stop after a +25% run, whale-dump exit, profit-exhaustion exit, take-profit zones, dead-trade warning |
+| No way to know if signals work | **Signal journal**: every BUY and SELL is re-priced 1, 5 and 15 minutes later and the hit rates are shown in the panel |
+| Rug check = liquidity drop only | Plus RugCheck: mint and freeze authority, holder concentration, overall Good / Warning / Danger, rugged flag |
+| Forecast: price at +5m | Forecast: +TP before -SL within 10 minutes, switched on only if it passes held-out checks (see below) |
+
+## Data sources (all public, keyless)
+| Source | What it gives | How often | Public limit |
+|---|---|---|---|
+| DexScreener | price, liquidity, market cap, 5m volume and counts | every 1 s (setting) | 300 / min |
+| GeckoTerminal trades | last 300 trades with side, USD size, wallet | every 3 s (setting) | 30 / min, shared |
+| GeckoTerminal candles and holders | 1m candles (1000 on the first look at a coin, for the learner; 120 after), top-10 holder share if available | 30 s / 3 min | (same 30 / min) |
+| RugCheck | token safety report | every 2 min | free tier, optional key in Settings |
+
+The deepest pool is re-checked every 20 s and followed if another pool gets 1.5x the liquidity (for example after a migration).
+The three dots at the top of the panel show each feed's health (hover for latency). "Newest trade Ns old" shows how far behind the trade feed is.
+These indexers lag the chain by a few seconds, so this is near real time, not tick-by-tick. A 429 pauses only the source that returned it.
+
+## How the score works
+Six groups add points (each group is capped):
+- **flow** (up to +/-40): net dollar buying over 60 s (thin samples are shrunk toward zero), buying or selling accelerating over 15 s, buyers vs sellers, whale trades above 1.5% of liquidity.
+- **trend** (+/-35): 30s vs 90s average, 1m EMA 5 vs 15, 60 s move, break of the 5-minute high or low, 1h change for older coins.
+- **vol** (+/-10): volume surge or fade against the last 10 minutes, signed by who is trading.
+- **ctx** (down to -40): already up 100%+ in 5 minutes, buying fading at the high, hot RSI on a slowing move, thin or draining liquidity, and the price impact of **your position size** (Settings) on this pool.
+- **risk** (down to -25): RugCheck flags. Settings: lower the score / show only / off. A rugged flag or a 25% liquidity drop is the only hard stop.
+- **model** (+/-12): the pooled learner (or `model.json`), only for a side that beat chance on data it never trained on.
+
+BUY thresholds: Aggressive 25, Balanced 40, Cautious 55. When the score is high but BUY is withheld, the panel says why
+(only one group agrees, sellers are hitting it in the last 15 s, or the price feed is stale).
+When a setup is forming the panel shows a plan: entry, stop (2.5x the 1m ATR, kept between 8% and your stop setting), two targets, and the price impact of your size.
+
+## Holding mode
+Press **Holding** when you own the coin and type the market cap you bought at (for example `45k`, `1.2m`).
+- **SELL** (red). Instant: liquidity pulled or rugged, a 20% crash in 15 s, a whale sell of 3%+ of liquidity while price is falling, a stop blown through by 50%. After the confirmation time: stop loss, break-even stop after a +25% run, trailing stop, score of -30 or worse, sellers taking over after a +40% run, a big sell with no price damage.
+- **WATCH** (amber): confirming an exit, held back because buyers are absorbing, momentum fading, sellers leading the last minute, halfway to the trailing stop, a take-profit zone (2x, 3x, 5x, 10x, 20x), or no move after the dead-trade minutes in Settings.
+- **BUY MORE** (green with a ring): a SELL was followed by a pump with buyers behind it (see above). A rising three-tone sounds if sound is on.
+- The trailing stop is 3x the 1m ATR, never tighter than 8% and never looser than your Settings value. The panel shows the exact levels and your P/L after the estimated exit price impact.
+- The badge on the toolbar icon mirrors the signal (ADD for BUY MORE), and the panel can play a tone on BUY, BUY MORE or on SELL while holding (click once in the panel first: browsers block audio until then).
+
+## Is it any good? Read the journal
+Open the panel and let it run. After about 20 BUY signals the journal card shows how often price was higher 1, 5 and 15 minutes later and the average 5-minute move, and for SELL signals how often price fell further.
+That is the only honest measure of whether the settings suit the way you trade. If the numbers are poor, raise Sensitivity to Cautious or stay out. The journal is stored locally.
+
+## The pooled learner, pumps and mistakes
+The learner card in the panel shows how many candles it has learned from, across how many coins, when it last refitted, and
+each side's status with its AUC. Three cards sit under it: the learner, the pump card and the mistake card. Each carries the
+same note, because it is the honest description of what they are: **"Price and volume only. Correlation, not cause. Cannot
+see news, wallets or social."**
+
+- **Samples.** Each closed candle with 10 candles after it becomes one sample: the 14 chart features, whether the target or
+  the stop came first, and whether a pump followed. The stop is that candle's own (2.5 x its 1m ATR%, 8-30%) and the target
+  is 1.5 x the stop, so a quiet coin and a violent one are judged on their own volatility. Each coin is labelled once, from
+  where it was left off, so opening the same coin again only appends new candles.
+- **Storage.** `learn_samples` in `chrome.storage.local`, rolled at 20,000 rows and written at most once a minute. The export
+  button in the panel copies them as JSON if you want to look at them yourself.
+- **The gate is the only reason to believe it.** Time-ordered, across all coins: the first 70% of time trains and the last 30%
+  tests, with a 10-candle gap so no training label reaches into the test period. A side counts only with AUC at least 0.55
+  and its top-10% picks clearing the cost bar on that test period. If the learner fails a side, `model.json` is used for it
+  if it passes; otherwise that side contributes nothing.
+- **Pumps.** A pump is a close from which a high within 10 minutes is 30% or more above it, counted once per run. The
+  explanation is the 14 features on the candle before it, compared with all samples: how far above (or below) normal, and
+  how many pumps sat in the top (or bottom) fifth against 20% normal. That is an association. It is not a forecast, and
+  there is deliberately no separate pump-probability model: the up label already rewards pump-type setups.
+- **Mistakes.** A BUY the bot showed whose label is "stop first" is a mistake. The card shows the failure rate and the
+  features that most separate failed from worked BUYs, once there are 20 of each. Bot BUYs are not up-weighted on purpose:
+  they are a biased subset, and weighting them would teach the learner the bot's own habits and spoil the test.
+
+## Chart forecast (optional, `train.py`)
+`train.py` downloads minute charts of many recent Solana pools from GeckoTerminal and learns how likely the **target is hit
+before the stop within 10 minutes** is after a chart like this, and the reverse for the down side. Stop and target are per
+candle, exactly as in the learner above, and `python test/parity.py` checks that the two label candles the same way.
+1. `pip install numpy requests`, then `python train.py` in this folder (about 10 minutes; options: `--horizon --cost --pools --step`).
+2. It keeps 30% of the coins unseen and reports AUC, the average return of its top 10% picks after costs, and the stop-hit rate. A side is switched on only if it clears the bar on those unseen coins.
+3. Put `model.json` next to `manifest.json` and reload the extension. The learner does not need it: it trains itself from the coins you open.
+
+On price and volume alone most runs will switch **nothing** on. That is the correct result, not a bug: the extension then ignores the model. It cannot see rugs, bundled wallets or social hype. Retrain now and then, because meme coin behaviour drifts. It needs 16 minutes of chart on a coin.
+
+## Tests
+- `node test/engine.test.mjs`: signal engine on synthetic markets (BUY on a clean trend, quiet on noise, never SELL when not holding, every exit rule, confirmation, absorption, BUY MORE, buy hysteresis).
+- `node test/learn.test.mjs`: the learner on synthetic prices (stop-first labels, features that do not change when later candles are removed, labelling in two passes equals one pass, one pump event per run, noise failing the gate, a planted pattern passing it, mistakes, the rolling store, the per-side model choice).
+- `node test/sites.test.mjs`: which pages count as a coin on each site, and that wallet pages, other chains and look-alike domains do not.
+- `node test/background.sim.mjs`: the real service worker against a fake Chrome and fake APIs (detection on GMGN, Terminal and Axiom pages, polling clocks, holding, SELL confirmation, outages, coin switching, and a background refit that does not block the 1-second loop).
+- `python test/parity.py`: the Python and JavaScript chart features match, the Python and JavaScript labels match (stop, target, up / down / pump, return), and the trainer rejects pure noise.
+
+These use synthetic data. They show the wiring and rules work; they do not show profit.
+
+## Works next to paper-trading extensions
+Simora, Tackers, UNREALIZED, Tracer and similar extensions add trading panels to the same pages. This extension adds nothing to the page: the dot lives in Chrome's side panel, and the page script only reports the address bar. It does not read, click or modify any other extension's panel, so the two should not interfere. I could not install those extensions here to test side by side.
+It also means it cannot see your paper positions. Press Holding and type your entry market cap yourself.
+
+## If detection stops working
+`sites.js` holds the address rules per site (`coinFromUrl`). GMGN (`/sol/token/<address>`) and DexScreener (`/solana/<pair>`) match their documented pages. For Terminal, Photon and BullX the exact coin-page paths are not documented anywhere I could find, so those rules accept any Solana address in the path or in an `address`/`token`/`mint` parameter. If the panel says "No market data" or "no coin" on a coin page, send me that page's URL (swap the address for XXX if you like) and it is a one-line fix. `content.js` has a small DOM fallback for pages with no address in the URL.
+
+## Limits to keep in mind
+- The learner trains on the coins you open, which leans toward coins hot enough to look at. The gate does not correct that, so treat its AUC as an upper bound on a random coin.
+- It learns only while the panel is open, plus alert bursts for held coins. Close the panel and nothing new is labelled.
+- A coin needs 16 one-minute candles before the model can score it. The pooled learner trains on older coins, but a coin younger than 16 minutes still gets no model output.
+- The 20,000-sample cap is an estimate of what fits the 10 MB local quota without `unlimitedStorage`, not a measurement.
+- The reasons shown are associations among 14 price and volume features, not causes.
+- Public indexers see a trade a few seconds after it lands. Bots and snipers act faster than any browser panel.
+- It does not see who bundled or sniped a launch, dev wallet history or social data. RugCheck's holder-concentration flags are the closest it gets.
+- Position-size price impact uses a constant-product estimate, and launchpad curves differ, so treat it as a rough guide.
+- Advisory only, not financial advice. After you see the dot, paper trade manually in Simora's own panel.

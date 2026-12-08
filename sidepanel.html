@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Axiom Signal Dot</title>
+  <link rel="stylesheet" href="sidepanel.css">
+</head>
+<body>
+  <main>
+    <header>
+      <div class="coin"><strong id="sym">No coin</strong><span id="meta">Open a coin on Axiom, GMGN or Terminal</span></div>
+      <div class="pips" aria-label="Data feeds">
+        <i id="pDex" title="DexScreener price feed"></i><i id="pGt" title="GeckoTerminal trades feed"></i><i id="pRug" title="RugCheck token safety"></i>
+      </div>
+    </header>
+
+    <section class="hero">
+      <div id="dot" class="gray" role="img" aria-label="Signal"></div>
+      <div class="heroText"><div id="label">--</div><div id="sub">Waiting for a coin</div></div>
+    </section>
+    <div id="gauge" hidden aria-label="Signal score"><i id="gfill"></i><b id="gthr" title="Score needed for BUY"></b><b id="gsell" title="Score that triggers SELL while holding" hidden></b><span id="gscore"></span></div>
+    <p id="status" hidden></p>
+    <ul id="why"></ul>
+
+    <div class="hold">
+      <button id="hold" aria-pressed="false" disabled>Holding</button>
+      <input id="buyMc" placeholder="Bought at market cap, e.g. 45k" aria-label="Market cap you bought at">
+    </div>
+
+    <section id="plan" class="card" hidden></section>
+    <svg id="chart" viewBox="0 0 300 96" preserveAspectRatio="none" style="display:none" aria-label="Recent price with short and long averages"></svg>
+    <section id="flow" class="card" hidden></section>
+    <section id="riskBox" class="card" hidden></section>
+
+    <table>
+      <tr><th>Market cap</th><td id="mc">-</td></tr>
+      <tr><th>Your P/L</th><td id="pnl">-</td></tr>
+      <tr><th>Price</th><td id="price">-</td></tr>
+      <tr><th>Liquidity</th><td id="liq">-</td></tr>
+      <tr><th>Age</th><td id="age">-</td></tr>
+      <tr><th>5m volume</th><td id="vol5">-</td></tr>
+      <tr><th>5m buys / sells</th><td id="ratio">-</td></tr>
+      <tr><th>5m change</th><td id="ch5">-</td></tr>
+      <tr><th>1h change</th><td id="ch1h">-</td></tr>
+      <tr><th>10m chart forecast</th><td id="fc">-</td></tr>
+    </table>
+
+    <section id="journal" class="card"></section>
+    <section id="learn" class="card" hidden></section>
+    <section id="pumps" class="card" hidden></section>
+    <section id="mistakes" class="card" hidden></section>
+    <div class="row"><span>Learner samples are stored on this device</span><button id="export">Copy learner samples (JSON)</button></div>
+    <div class="row"><span>Move the extension to a PC</span><button id="zipPc">Make a zip</button></div>
+    <div class="row"><span id="upd">Not updated yet</span><button id="refresh">Refresh now</button></div>
+
+    <details>
+      <summary>Settings</summary>
+      <label>Sensitivity
+        <select id="need"><option value="2">Aggressive</option><option value="3">Balanced</option><option value="4">Cautious</option></select>
+      </label>
+      <label>Your position size (USD) <input id="posUsd" type="number" min="1" step="10"></label>
+      <label>Stop loss (% below entry) <input id="stop" type="number" min="1" max="99"></label>
+      <label>Trailing stop, max (% below peak) <input id="trail" type="number" min="1" max="99"></label>
+      <label>Minimum liquidity (USD) <input id="minLiq" type="number" min="0" step="1000"></label>
+      <label>SELL confirmation
+        <select id="confirm"><option value="0">Instant</option><option value="3">3 seconds</option><option value="6">6 seconds</option></select>
+      </label>
+      <label>Say BUY MORE after a SELL that gets reversed <input id="buyMore" type="checkbox"></label>
+      <label>Token safety (RugCheck)
+        <select id="riskMode"><option value="penalize">Lower the score</option><option value="warn">Show only</option><option value="off">Off</option></select>
+      </label>
+      <label>Price refresh
+        <select id="interval"><option value="1">1 second</option><option value="2">2 seconds</option><option value="5">5 seconds</option><option value="10">10 seconds</option></select>
+      </label>
+      <label>Trade feed refresh
+        <select id="flowEvery"><option value="3">3 seconds</option><option value="5">5 seconds</option><option value="8">8 seconds</option></select>
+      </label>
+      <label>Dead-trade warning (minutes) <input id="timeStop" type="number" min="1" max="120"></label>
+      <label>RugCheck API key (optional) <input id="rugKey" type="password" autocomplete="off" placeholder="not needed"></label>
+      <label>Sound on BUY / SELL <input id="sound" type="checkbox"></label>
+    </details>
+    <p class="fine">Advisory only. Not financial advice. Paper trade manually in Simora.</p>
+  </main>
+  <script type="module" src="sidepanel.js"></script>
+</body>
+</html>

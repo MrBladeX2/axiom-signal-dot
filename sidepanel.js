@@ -1,0 +1,248 @@
+// Axiom Signal Dot v2 - side panel (the display). Renders whatever state the background worker sends.
+import { loadCfg, usd, mcFmt } from './engine.js';
+import { FEATS, LEARN } from './learn.js';
+
+const $ = id => document.getElementById(id);
+const el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
+const kv = (k, v, cls) => { const r = el('div', 'kv'); r.append(el('span', '', k), el('span', cls || '', v)); return r; };
+let state = { status: 'nocoin' }, cfg = loadCfg({}), lastKey = null, audio;
+
+const price = p => '$' + (p < 0.01 ? p.toPrecision(3) : p.toFixed(4));
+const pct = v => (v > 0 ? '+' : '') + Number(v).toFixed(2) + '%';
+const age = m => (m < 60 ? Math.round(m) + 'm' : m < 2880 ? (m / 60).toFixed(1) + 'h' : Math.round(m / 1440) + 'd');
+function setPct(el_, v) { el_.textContent = v == null ? '-' : pct(v); el_.className = v > 0 ? 'pos' : v < 0 ? 'neg' : ''; }
+
+function pip(id, h, freshMs, label) {
+  const e = $(id);
+  if (!h || !h.okAt) { e.className = h?.err ? 'bad' : ''; e.title = `${label}: no data yet${h?.err ? ' (' + h.err + ')' : ''}`; return; }
+  const a = Date.now() - h.okAt, bad = h.wait > 0 || (h.err && a > freshMs);
+  e.className = bad ? 'bad' : a <= freshMs ? (h.lat > 1500 ? 'slow' : 'ok') : 'slow';
+  e.title = `${label}: ${h.lat ?? '?'} ms, updated ${Math.round(a / 1000)}s ago${h.wait ? `, paused ${Math.round(h.wait / 1000)}s` : ''}${h.err ? ` (${h.err})` : ''}`;
+}
+
+function render() {
+  const s = state, d = s.data, colors = { BUY: 'green', SELL: 'red', WAIT: 'amber', HOLD: 'green', WATCH: 'amber', 'BUY MORE': 'green' };
+  let cls = 'gray', label = '--', sub = 'Waiting for a coin';
+  if (s.status === 'loading') sub = 'Loading market data...';
+  else if (s.status === 'nodata') sub = 'No market data for this address';
+  else if (s.signal) {
+    cls = colors[s.signal]; label = s.signal;
+    sub = s.hold ? (s.hold.pnl != null ? `P/L ${pct(s.hold.pnl)} (${s.hold.mult.toFixed(2)}x). Score ${s.score > 0 ? '+' : ''}${s.score}.` : 'Holding. Add your buy market cap for P/L.')
+      : `Score ${s.score > 0 ? '+' : ''}${s.score}. ${s.agree?.pos ?? 0} of 4 factor groups agree.${s.dq && s.dq !== 'full' ? ` Data: ${s.dq}.` : ''}`;
+  }
+  $('dot').className = cls + (label === 'BUY MORE' ? ' add' : '') + (s.status === 'stale' || s.status === 'ratelimited' ? ' stale' : '');
+  $('label').textContent = label; $('sub').textContent = sub;
+  $('sym').textContent = d ? d.symbol : 'No coin';
+  $('meta').textContent = d ? `${d.ageMin != null ? age(d.ageMin) + ' old' : 'age unknown'}${d.dex ? ' on ' + d.dex : ''}` : 'Open a coin on Axiom, GMGN or Terminal';
+  const msg = s.paused ? 'Paused: open Axiom, GMGN or Terminal to resume.'
+    : s.status === 'ratelimited' ? 'Rate limited. Retrying shortly. Data may be stale.'
+    : s.status === 'stale' ? 'Data stale. Could not reach DexScreener.'
+    : s.status === 'ok' && s.priceAge > 30 ? `Price unchanged for ${Math.round(s.priceAge)}s. The coin may be quiet or the feed lagging.` : '';
+  $('status').textContent = msg; $('status').hidden = !msg;
+  pip('pDex', s.health?.dex, 8000, 'DexScreener price'); pip('pGt', s.health?.gt, 20000, 'GeckoTerminal trades'); pip('pRug', s.health?.rug, 400000, 'RugCheck');
+
+  gauge(s); renderWhy(s); renderPlan(s); drawChart(s); renderFlow(s); renderRisk(s); renderJournal(s); syncHold(); paintHold(); alertOn(s);
+
+  $('mc').textContent = d && d.mc ? mcFmt(d.mc) : '-';
+  const hd = s.hold, ok = hd && hd.pnl != null;
+  $('pnl').textContent = ok ? `${pct(hd.pnl)} (${hd.mult.toFixed(2)}x)` : '-'; $('pnl').className = ok ? (hd.pnl >= 0 ? 'pos' : 'neg') : '';
+  const m = s.model;
+  $('fc').textContent = m ? `${Math.round(m.pUp * 100)}% up / ${Math.round(m.pDown * 100)}% down` : '-';
+  $('fc').title = m ? `Chance of +${m.tp}% before -${m.sl}% within ${m.horizon} min. Normal: up ${Math.round(m.baseUp * 100)}%, down ${Math.round(m.baseDown * 100)}%. ${m.okUp || m.okDown ? 'Counted in the score, from ' + [...new Set([m.src?.up, m.src?.down].filter(Boolean))].join(' and ') + '.' : 'Did not beat chance in testing, so it is not counted.'}` : 'No model yet: the learner has not passed its tests and there is no model.json. A coin needs 16 minutes of chart. See the README.';
+  $('price').textContent = d ? price(d.price) : '-'; $('liq').textContent = d ? usd(d.liq) : '-';
+  $('age').textContent = d && d.ageMin != null ? age(d.ageMin) : '-'; $('vol5').textContent = d ? usd(d.vol5) : '-';
+  $('ratio').textContent = d ? `${d.buys} / ${d.sells} (${Math.round(d.buyRatio * 100)}% buys)` : '-';
+  setPct($('ch5'), d ? d.ch5 : null); setPct($('ch1h'), d ? d.ch1h : null);
+  tickAge();
+}
+function tickAge() { $('upd').textContent = state.updated ? `Updated ${Math.max(0, Math.round((Date.now() - state.updated) / 1000))}s ago` : 'Not updated yet'; }
+
+function gauge(s) {
+  const has = s.status !== 'nocoin' && s.signal && s.score != null; $('gauge').hidden = !has; if (!has) return;
+  const sc = Math.max(-100, Math.min(100, s.score)), f = $('gfill');
+  f.style.left = (sc >= 0 ? 50 : 50 + sc / 2) + '%'; f.style.width = Math.abs(sc) / 2 + '%'; f.className = sc >= 0 ? 'pos' : 'neg';
+  $('gthr').style.left = 50 + (s.thr || 40) / 2 + '%'; $('gsell').style.left = 50 - 30 / 2 + '%'; $('gsell').hidden = !s.hold;
+  $('gscore').textContent = (sc > 0 ? '+' : '') + sc;
+}
+function renderWhy(s) {
+  const ul = $('why'); ul.replaceChildren();
+  for (const r of s.reasons || []) {
+    const li = el('li', r.warn ? 'warn' : r.pts ? '' : 'note');
+    if (r.pts) li.append(el('b', r.pts > 0 ? 'pos' : 'neg', (r.pts > 0 ? '+' : '') + r.pts));
+    li.append(el('span', '', r.txt)); ul.append(li);
+  }
+}
+function renderPlan(s) {
+  const c = $('plan'), p = s.plan, d = s.data; c.replaceChildren();
+  const show = s.status === 'ok' && d && (s.hold || (p && s.score >= 15)); c.hidden = !show; if (!show) return;
+  if (s.hold) {
+    const L = s.levels?.mc || {}, h = s.hold;
+    c.append(el('p', '', 'Your exit levels'));
+    if (L.stop) c.append(kv('Stop loss', `${mcFmt(L.stop)} market cap`, 'neg'));
+    if (L.trail) c.append(kv(`Trailing stop (${h.trail.toFixed(0)}% below peak)`, `${mcFmt(L.trail)}`, 'neg'));
+    if (L.be) c.append(kv('Break-even stop (active)', mcFmt(L.be)));
+    if (h.exitImp != null) c.append(kv(`Selling $${cfg.posUsd} moves price about`, `${h.exitImp.toFixed(1)}%${h.net != null ? `, net P/L ${pct(h.net)}` : ''}`));
+  } else {
+    c.append(el('p', '', s.signal === 'BUY' ? 'If you buy now' : 'Plan if it triggers'));
+    c.append(kv('Entry', mcFmt(p.entryMc)), kv(`Stop (-${p.stopPct.toFixed(0)}%)`, mcFmt(p.stopMc), 'neg'));
+    c.append(kv(`Target 1 (+${p.tp1Pct.toFixed(0)}%)`, mcFmt(p.tp1Mc), 'pos'), kv(`Target 2 (+${p.tp2Pct.toFixed(0)}%)`, mcFmt(p.tp2Mc), 'pos'));
+    if (p.impactPct != null) c.append(kv(`Your $${cfg.posUsd} moves price about`, p.impactPct.toFixed(1) + '% each way'));
+  }
+}
+function drawChart(s) {
+  const svg = $('chart'), c = s.chart;
+  if (!c || c.p.length < 6) { svg.style.display = 'none'; return; }
+  svg.style.display = 'block';
+  const lv = s.levels?.px || {}; let lo = Math.min(...c.p, ...c.f, ...c.s), hi = Math.max(...c.p, ...c.f, ...c.s);
+  const shown = ['entry', 'stop', 'trail', 'be'].filter(k => lv[k] > 0 && lv[k] >= lo * 0.6 && lv[k] <= hi * 1.4);
+  for (const k of shown) { lo = Math.min(lo, lv[k]); hi = Math.max(hi, lv[k]); }
+  if (!(hi - lo > hi * 1e-6)) { const m = hi * 0.01 || 1e-12; lo -= m; hi += m; }   // a flat chart (quiet coin) is drawn centred, not on the floor
+  const r = hi - lo, X = i => (i / (c.p.length - 1)) * 300, Y = v => 90 - ((v - lo) / r) * 82;
+  const mk = (tag, a) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in a) e.setAttribute(k, a[k]); return e; };
+  svg.replaceChildren();
+  for (const k of shown) svg.append(mk('line', { class: 'l-' + k, x1: 0, x2: 300, y1: Y(lv[k]).toFixed(1), y2: Y(lv[k]).toFixed(1) }));
+  for (const [cl, arr] of [['es', c.s], ['ef', c.f], ['px', c.p]]) svg.append(mk('polyline', { class: cl, points: arr.map((v, i) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(' ') }));
+}
+function renderFlow(s) {
+  const c = $('flow'), f = s.flow; c.replaceChildren(); c.hidden = s.status === 'nocoin' || s.status === 'loading' || !s.data;
+  if (c.hidden) return;
+  if (!f) { c.append(el('p', 'mute', 'Waiting for the first trades from GeckoTerminal...')); return; }
+  for (const [lab, w] of [['15s', f.f15], ['1m', f.f60], ['5m', f.f300]]) {
+    const tot = w.buyUsd + w.sellUsd, row = el('div', 'frow'), bar = el('div', 'fbar'), b = el('i', 'b'), r = el('i', 's');
+    b.style.width = (tot ? (w.buyUsd / tot) * 100 : 50) + '%'; r.style.width = (tot ? (w.sellUsd / tot) * 100 : 50) + '%'; bar.append(b, r);
+    row.append(el('span', 'lab', lab), bar, el('span', 'val', `${usd(w.buyUsd)} / ${usd(w.sellUsd)}`)); c.append(row);
+  }
+  c.append(el('p', 'mute', `${f.f60.buyers} buyers and ${f.f60.sellers} sellers in the last minute. Newest trade ${f.lag == null ? 'unknown' : Math.round(f.lag) + 's'} old.${f.gap ? ' Some trades were missed: flow may be understated.' : ''}${f.on ? '' : ' Trade feed paused: using DexScreener counts.'}`));
+}
+function renderRisk(s) {
+  const c = $('riskBox'), r = s.risk, h = s.holders; c.replaceChildren(); c.hidden = cfg.risk === 'off' || (!r && !h) || !s.data; if (c.hidden) return;
+  if (r) {
+    const row = el('div', 'chips'); row.append(el('span', 'chip ' + (r.rugged ? 'danger' : r.level || ''), r.rugged ? 'Rugged' : { good: 'Safety: good', warn: 'Safety: warning', danger: 'Safety: danger' }[r.level] || 'Safety: unknown'));
+    for (const f of r.flags || []) row.append(el('span', 'chip', f)); c.append(row);
+  }
+  if (h?.top10 != null) c.append(el('p', 'mute', `Top 10 holders own ${Number(h.top10).toFixed(0)}%${h.count ? ` of ${Number(h.count).toLocaleString()} holders` : ''}.`));
+}
+function renderJournal(s) {
+  const c = $('journal'), j = s.journal; c.replaceChildren(); c.hidden = !j; if (!j) return;
+  const p = v => (v == null ? '-' : Math.round(v * 100) + '%'), a = v => (v == null ? '-' : (v > 0 ? '+' : '') + v.toFixed(1) + '%');
+  c.append(el('p', '', 'How past signals did'));
+  c.append(kv('BUY, net of cost: price higher after 1m / 5m / 15m', `${p(j.buy.up1)} / ${p(j.buy.up5)} / ${p(j.buy.up15)}`));
+  c.append(kv('BUY, net of cost: average move after 5m', `${a(j.buy.avg5)} (${j.buy.n} signals)`));
+  c.append(kv('SELL: price fell further within 5m', `${p(j.sell.down5)} (${j.sell.n} signals)`));
+  if (j.sell.nAfter) c.append(kv('SELL: pumped +5% within 60s', `${p(j.sell.rev5)} (${j.sell.nAfter} signals)`));
+  if (j.add?.n) c.append(kv('BUY MORE: price higher after 5m', `${p(j.add.up5)} (${j.add.n} signals)`));
+  if (j.sell.nAfter >= 8 && j.sell.rev5 >= 0.25) c.append(el('p', 'mute', 'Your SELLs are being reversed often. Try the 6-second SELL confirmation in Settings.'));
+  if (j.buy.n < 20) c.append(el('p', 'mute', 'Keep it running: about 20 BUY signals are needed before these numbers mean much.'));
+}
+
+// Pooled learner: learn.js runs in the worker and stores learn_view; the panel only shows it.
+const NOTE = 'Price and volume only. Correlation, not cause. Cannot see news, wallets or social.';
+const fx = (x, d = 3) => (x == null || Number.isNaN(x) ? '-' : Number(x).toFixed(d));
+let learn = null;
+function renderLearn() {
+  const c = $('learn'), v = learn; c.replaceChildren(); c.hidden = !v; if (!v) return;
+  c.append(el('p', '', 'Pooled learner'));
+  c.append(kv('Samples / coins', `${v.n.toLocaleString()} / ${v.coins}`));
+  c.append(kv('Last fit', v.fitAt ? age((Date.now() - v.fitAt) / 60000) + ' ago' : 'not yet'));
+  if (v.sides) {
+    c.append(kv('Up side', `${v.sides.up.ok ? 'counted' : 'not counted'}, AUC ${fx(v.sides.up.auc)}`));
+    c.append(kv('Down side', `${v.sides.down.ok ? 'counted' : 'not counted'}, AUC ${fx(v.sides.down.auc)}`));
+  } else c.append(el('p', 'mute', v.why || 'Waiting for the first fit. It needs labelled candles from several coins.'));
+  c.append(el('p', 'mute', 'Learns while this panel is open, from every coin you open.'));
+}
+function renderPumps() {
+  const c = $('pumps'), v = learn, p = v?.pumpCard; c.replaceChildren(); c.hidden = !v; if (!v) return;
+  c.append(el('p', '', 'What looked different before a pump'));
+  c.append(el('p', 'mute', 'A pump is a 30% rise within 10 minutes. The features are those of the candle before it.'));
+  if (!p || !p.top) c.append(el('p', 'mute', `${v.pumps} pumps so far. Reasons appear at ${LEARN.minPumps}.`));
+  else for (const f of p.top) c.append(kv(`${f.dir === 'higher' ? 'Higher' : 'Lower'} than usual: ${f.name}`, `${f.hit} of ${f.n} pumps in the ${f.dir === 'higher' ? 'top' : 'bottom'} fifth (normal 20%)`));
+  c.append(el('p', 'mute', NOTE));
+}
+function renderMistakes() {
+  const c = $('mistakes'), v = learn, m = v?.mistakes; c.replaceChildren(); c.hidden = !v; if (!v) return;
+  c.append(el('p', '', 'Mistakes: BUYs where the stop was hit first'));
+  if (!m || !m.all) c.append(el('p', 'mute', 'No BUY has a finished 10-minute outcome yet.'));
+  else {
+    c.append(kv('Failed BUYs', `${m.fail} of ${m.all} (${Math.round(m.rate * 100)}%)`, 'neg'));
+    if (m.pending) c.append(el('p', 'mute', `${m.pending} BUYs still waiting for their 10 minutes.`));
+  }
+  if (m && m.shown) {
+    c.append(el('p', 'mute', 'Features that most separate failed from worked BUYs (z-score):'));
+    for (const f of m.top) c.append(kv(`${f.dir === 'higher' ? 'Higher' : 'Lower'} in failed: ${f.name}`, fx(f.z, 2)));
+  } else c.append(el('p', 'mute', `Shown with at least ${LEARN.minMistakes} failed and ${LEARN.minMistakes} worked BUYs.`));
+  c.append(el('p', 'mute', NOTE));
+}
+function showLearn(v) { learn = v || null; renderLearn(); renderPumps(); renderMistakes(); }
+
+// Sound: a rising two-tone on BUY, a three-tone on SELL while holding. Browsers only allow audio after you have clicked in the panel once.
+function beep(freqs) {
+  try {
+    audio ??= new AudioContext(); audio.resume?.(); let t = audio.currentTime;
+    for (const f of freqs) { const o = audio.createOscillator(), g = audio.createGain(); o.frequency.value = f; g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.18, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16); o.connect(g).connect(audio.destination); o.start(t); o.stop(t + 0.18); t += 0.2; }
+  } catch (e) {}
+}
+function alertOn(s) {
+  const key = s.status === 'ok' && s.signal ? s.signal + (s.hold ? ':h' : '') : null, prev = lastKey;
+  if (key === lastKey) return; lastKey = key;
+  if (!prev || !cfg.sound) return;
+  if (key === 'BUY') beep([660, 880]); else if (key === 'BUY MORE:h') beep([660, 880, 1100]); else if (key === 'SELL:h') beep([880, 520, 880]);
+}
+
+// Holding mode: the button and buy market cap box tell the worker you own this coin, so it gives exit advice.
+const parseMc = t => { const m = String(t).toLowerCase().replace(/[$,\s]/g, '').match(/^(\d*\.?\d+)([kmb])?$/); return m ? +m[1] * ({ k: 1e3, m: 1e6, b: 1e9 }[m[2]] || 1) : null; };
+let held = null, heldMint;
+function paintHold() { $('hold').classList.toggle('on', !!held); $('hold').setAttribute('aria-pressed', String(!!held)); $('hold').disabled = !state.mint; }
+async function syncHold() {   // reload the saved hold record whenever the coin changes
+  if (state.mint === heldMint) return;
+  heldMint = state.mint; const k = 'hold_' + heldMint;
+  held = heldMint ? (await chrome.storage.local.get(k))[k] || null : null;
+  $('buyMc').value = held?.text || ''; paintHold();
+}
+function saveHold() {
+  const k = 'hold_' + state.mint;
+  (held ? chrome.storage.local.set({ [k]: held }) : chrome.storage.local.remove([k, 'peak_' + state.mint])).then(() => chrome.runtime.sendMessage({ type: 'REFRESH_NOW' }));
+}
+$('hold').onclick = () => {
+  if (!state.mint) return;
+  held = held ? null : { entryMc: parseMc($('buyMc').value), text: $('buyMc').value, since: Date.now() };
+  paintHold(); saveHold();
+};
+$('buyMc').onchange = () => {
+  const v = $('buyMc').value.trim(); $('buyMc').classList.toggle('bad', !!v && parseMc(v) === null);
+  if (held) { held.entryMc = parseMc(v); held.text = v; chrome.storage.local.remove('peak_' + state.mint); saveHold(); }
+};
+
+// Long-lived port: tells the worker the panel is open (polling on) and keeps it awake.
+function connect() {
+  const port = chrome.runtime.connect({ name: 'panel' });
+  const ping = setInterval(() => { try { port.postMessage('ping'); } catch (e) {} }, 20000);
+  port.onDisconnect.addListener(() => { clearInterval(ping); setTimeout(connect, 1000); });
+}
+chrome.runtime.onMessage.addListener(m => { if (m.type === 'SIGNAL_UPDATE') { state = m.state; render(); } });
+$('refresh').onclick = () => chrome.runtime.sendMessage({ type: 'REFRESH_NOW' });
+
+// Settings
+const FIELDS = ['minLiq', 'interval', 'need', 'stop', 'trail', 'posUsd', 'flowEvery', 'timeStop', 'rugKey', 'confirm'];
+function fillCfg(c) { for (const k of FIELDS) $(k).value = c[k]; $('riskMode').value = c.risk; $('sound').checked = !!c.sound; $('buyMore').checked = !!c.buyMore; }
+chrome.storage.local.get('cfg').then(({ cfg: saved }) => { cfg = loadCfg(saved); fillCfg(cfg); });
+function saveCfg() {
+  cfg = { v: 4, minLiq: +$('minLiq').value || 0, interval: +$('interval').value, need: +$('need').value, stop: +$('stop').value || 30, trail: +$('trail').value || 20,
+    risk: $('riskMode').value, posUsd: +$('posUsd').value || 100, flowEvery: +$('flowEvery').value || 3, timeStop: +$('timeStop').value || 10, rugKey: $('rugKey').value.trim(), sound: $('sound').checked, confirm: +$('confirm').value, buyMore: $('buyMore').checked };
+  chrome.storage.local.set({ cfg });
+}
+[...FIELDS, 'riskMode', 'sound', 'buyMore'].forEach(id => ($(id).onchange = saveCfg));
+document.addEventListener('click', () => { try { audio ??= new AudioContext(); audio.resume?.(); } catch (e) {} }, { once: true });
+
+chrome.storage.local.get('learn_view').then(({ learn_view }) => showLearn(learn_view));
+chrome.storage.onChanged.addListener((c, area) => { if (area === 'local' && c.learn_view) showLearn(c.learn_view.newValue); });
+$('export').onclick = async () => {
+  const b = $('export'), { learn_samples = [] } = await chrome.storage.local.get('learn_samples');
+  try { await navigator.clipboard.writeText(JSON.stringify({ features: FEATS, samples: learn_samples })); b.textContent = `Copied ${learn_samples.length} samples`; }
+  catch (e) { b.textContent = 'Copy failed: ' + e.message; }
+};
+// Moving it to a PC: zipper.html reads these files (it runs as an extension page) and builds the zip in the browser.
+$('zipPc').onclick = () => chrome.tabs.create({ url: chrome.runtime.getURL('zipper.html') });
+connect();
+chrome.runtime.sendMessage({ type: 'GET_STATE' }).then(s => { state = s || state; render(); });
+setInterval(tickAge, 1000);
+render();

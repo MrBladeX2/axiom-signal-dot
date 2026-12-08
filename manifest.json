@@ -1,0 +1,53 @@
+{
+  "manifest_version": 3,
+  "name": "Axiom Signal Dot",
+  "version": "2.2.0",
+  "description": "Live BUY / WAIT / SELL dot for the coin you are viewing on Axiom, GMGN, Terminal, Photon, BullX or DexScreener, from real trades, order flow, chart and token-safety data.",
+  "minimum_chrome_version": "116",
+  "permissions": [
+    "sidePanel",
+    "storage",
+    "activeTab",
+    "alarms",
+    "notifications"
+  ],
+  "host_permissions": [
+    "*://*.axiom.trade/*",
+    "*://*.gmgn.ai/*",
+    "*://trade.padre.gg/*",
+    "*://photon-sol.tinyastro.io/*",
+    "*://*.bullx.io/*",
+    "*://dexscreener.com/*",
+    "*://www.dexscreener.com/*",
+    "https://api.dexscreener.com/*",
+    "https://api.geckoterminal.com/*",
+    "https://api.rugcheck.xyz/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.axiom.trade/*",
+        "*://*.gmgn.ai/*",
+        "*://trade.padre.gg/*",
+        "*://photon-sol.tinyastro.io/*",
+        "*://*.bullx.io/*",
+        "*://dexscreener.com/*",
+        "*://www.dexscreener.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "action": {
+    "default_title": "Open Signal Dot"
+  }
+}

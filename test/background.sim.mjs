@@ -1,0 +1,157 @@
+// Run: node test/background.sim.mjs
+// Loads the real background.js against a fake `chrome` and fake DexScreener / GeckoTerminal / RugCheck responses,
+// then checks the whole pipeline (detect coin from the address bar -> poll -> engine -> state for the panel -> holding mode -> journal).
+// It proves the wiring and error handling work offline. It does NOT prove the live APIs return what the mocks do.
+import assert from 'node:assert/strict';
+
+const MINT = 'DAauoRhXGTdPEQZvimj81ahwMT54i4QsCXX6aR7fZDWr', PAIR = 'A13BWj1t5TfDhmactFFKkBA7cmRUf9ryHbTHzUMJiUdb', WALLET = '9BB6NFEcjBCtnNLFko2FqVQBq8HHM13kCyYcdQbgpump';
+const sent = [], listeners = {}, store = { local: {}, session: {} }, calls = { dexPair: 0, trades: 0, candles: 0, rug: 0, info: 0, discover: 0 };
+let failures = 0, price = 1e-4, rugMode = 'ok', urlNow = `https://gmgn.ai/sol/token/${MINT}`;
+process.on('unhandledRejection', e => { failures++; console.log('UNHANDLED REJECTION', e); });
+const area = a => ({
+  get: async k => (k == null ? { ...store[a] } : Object.fromEntries((Array.isArray(k) ? k : [k]).filter(x => x in store[a]).map(x => [x, structuredClone(store[a][x])]))),
+  set: async o => {
+    const changes = {};
+    for (const k in o) { changes[k] = { oldValue: store[a][k], newValue: structuredClone(o[k]) }; store[a][k] = structuredClone(o[k]); }
+    if (a === 'local' && listeners.changed) listeners.changed(changes, 'local');   // Chrome fires onChanged for every write
+  },
+  remove: async ks => {
+    const changes = {};
+    for (const k of [].concat(ks)) { if (k in store[a]) changes[k] = { oldValue: store[a][k] }; delete store[a][k]; }
+    if (a === 'local' && listeners.changed && Object.keys(changes).length) listeners.changed(changes, 'local');
+  }
+});
+const ev = name => ({ addListener: f => (listeners[name] = f) });
+globalThis.chrome = {
+  runtime: { sendMessage: async m => { sent.push(m); }, onConnect: ev('connect'), onMessage: ev('message'), getURL: p => 'chrome-extension://x/' + p },
+  storage: { local: area('local'), session: area('session'), onChanged: ev('changed') },
+  tabs: { get: async id => ({ id, url: urlNow, active: true }), query: async () => [{ id: 7 }], sendMessage: async () => ({ mint: null }), onActivated: ev('activated'), onUpdated: ev('updated') },
+  action: { onClicked: ev('clicked'), setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {} },
+  sidePanel: { open: async () => {} },
+  alarms: { create: () => {}, clear: async () => {}, onAlarm: ev('alarm') },
+  notifications: { create: async () => {} }
+};
+
+const pair = () => ({ chainId: 'solana', dexId: 'pumpswap', pairAddress: PAIR, baseToken: { address: MINT, symbol: 'SIM' }, quoteToken: { symbol: 'SOL' },
+  priceUsd: String(price), liquidity: { usd: 42000 }, marketCap: price * 1e9, fdv: price * 1e9, volume: { m5: 8000, h1: 40000 }, txns: { m5: { buys: 90, sells: 50 }, h1: { buys: 600, sells: 500 } },
+  priceChange: { m5: 6, h1: 30 }, pairCreatedAt: Date.now() - 25 * 60000 });
+const isoNoMs = ms => new Date(ms).toISOString().replace(/\.\d+Z$/, 'Z');
+const json = (o, ok = true, status = 200) => ({ ok, status, headers: { get: () => null }, json: async () => o });
+globalThis.fetch = async (url) => {
+  url = String(url); const last = url.split('?')[0].split('/').pop();
+  if (url.includes('model.json')) return json({}, false, 404);
+  if (url.includes('api.dexscreener.com')) {   // behaves like the real API: a mint finds its pairs, a pair address only answers the pair endpoint
+    if (url.includes('/token-pairs/v1/solana/')) { calls.discover++; return json(last === MINT ? [pair()] : []); }
+    if (url.includes('/latest/dex/tokens/')) return json({ pairs: last === MINT ? [pair()] : null });
+    if (url.includes('/latest/dex/pairs/solana/')) { if (last !== PAIR) return json({ pairs: null }); calls.dexPair++; price *= 1 + 0.0004 + (Math.random() - 0.5) * 0.0008; return json({ pairs: [pair()] }); }
+    if (url.includes('/tokens/v1/solana/')) return json([pair()]);
+    return json({ pairs: null });
+  }
+  if (url.includes('/trades')) {
+    calls.trades++; const now = Date.now(), data = [];
+    for (let i = 0; i < 300; i++) { const buy = Math.random() < 0.68, t = now - i * 700; data.push({ id: 'tr' + Math.floor(t / 700), attributes: { block_timestamp: isoNoMs(t), kind: buy ? 'buy' : 'sell', volume_in_usd: String(40 + Math.random() * 200), tx_from_address: 'W' + (i % 37),
+      from_token_address: buy ? 'SOL' : MINT, to_token_address: buy ? MINT : 'SOL', price_from_in_usd: buy ? '150' : String(price), price_to_in_usd: buy ? String(price) : '150', tx_hash: 'h' + i } }); }
+    return json({ data });
+  }
+  if (url.includes('/ohlcv/minute')) {
+    calls.candles++; const m = Math.floor(Date.now() / 60000) * 60, list = [];
+    for (let i = 0; i < 100; i++) { const c = price * (1 - i * 0.002); list.push([m - i * 60, c * 0.999, c * 1.004, c * 0.996, c, 900 + (i % 7) * 40]); }
+    return json({ data: { attributes: { ohlcv_list: list } } });
+  }
+  if (url.includes(`/tokens/${MINT}/info`)) { calls.info++; return json({ data: { attributes: { holders: { count: 1234, distribution_percentage: { top_10: 31.5 } } } } }); }
+  if (url.includes('api.rugcheck.xyz')) {
+    calls.rug++; if (rugMode === 'down') return json({}, false, 503);
+    return json({ score_normalised: 12, risks: [{ name: 'Mutable metadata', level: 'warn' }], lpLockedPct: 100 });
+  }
+  throw new Error('unexpected url ' + url);
+};
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const test = async (name, fn) => { try { await fn(); console.log('ok   ' + name); } catch (e) { failures++; console.log('FAIL ' + name + '\n     ' + (e.stack || e.message).split('\n').slice(0, 4).join('\n     ')); } };
+const last = () => [...sent].reverse().find(m => m.type === 'SIGNAL_UPDATE')?.state;
+
+// 1500 stored learner samples from 30 older coins, so the worker refits on its first tick (the 1 s loop must keep running meanwhile)
+store.local.learn_samples = Array.from({ length: 1500 }, (_, i) => ({ m: 'S' + (i % 30), t: 1.8e9 + i * 60, f: Array.from({ length: 14 }, () => Math.random()),
+  u: Math.random() < 0.3 ? 1 : 0, d: Math.random() < 0.3 ? 1 : 0, p: 0, r: 0 }));
+await import('../background.js');
+const port = { onMessage: { addListener() {} }, onDisconnect: { addListener() {} } };
+listeners.connect(port);   // the side panel opens
+await sleep(3800);
+
+await test('coin read from the GMGN address bar, data flows end to end', () => {
+  const s = last(); assert.ok(s, 'no state was sent'); assert.equal(s.status, 'ok'); assert.equal(s.mint, MINT);
+  assert.equal(s.data.symbol, 'SIM'); assert.ok(['BUY', 'WAIT'].includes(s.signal)); assert.equal(typeof s.score, 'number');
+  assert.ok(s.chart && s.chart.p.length >= 3); assert.ok(s.health.dex.okAt > 0 && s.health.gt.okAt > 0 && s.health.rug.okAt > 0);
+});
+await test('every source was used, slow ones on their own clocks (not once a second)', () => {
+  assert.ok(calls.dexPair >= 2 && calls.dexPair <= 6, 'dexPair ' + calls.dexPair);
+  assert.ok(calls.trades >= 1 && calls.trades <= 3, 'trades ' + calls.trades); assert.equal(calls.candles, 1); assert.equal(calls.rug, 1); assert.equal(calls.info, 1); assert.equal(calls.discover, 1);
+});
+await test('the learner refits in the background, the price loop keeps running, the view is saved', () => {
+  const v = store.local.learn_view; assert.ok(v, 'no learner view saved');
+  assert.ok(v.n >= 1500, 'samples ' + v.n); assert.ok(v.coins >= 30, 'coins ' + v.coins); assert.ok(v.fitAt > 0, 'no fit ran');
+  assert.ok(calls.dexPair >= 2, 'price loop stalled: ' + calls.dexPair);
+});
+await test('order flow, risk and holders reach the panel', () => {
+  const s = last(); assert.ok(s.flow && s.flow.on && s.flow.f60.n > 20, 'flow ' + JSON.stringify(s.flow && s.flow.f60?.n));
+  assert.equal(s.risk.level, 'good'); assert.equal(s.holders.top10, 31.5); assert.ok(s.reasons.length > 0); assert.equal(s.dq, 'full');
+});
+await test('holding mode: exit levels and P/L appear, journal exists', async () => {
+  await store.local.set({ ['hold_' + MINT]: { entryMc: price * 1e9 / 1.5, text: '66k', since: Date.now() - 120000 } });
+  listeners.message({ type: 'REFRESH_NOW' }, {}, () => {});
+  await sleep(1600);
+  const s = last(); assert.ok(s.hold, 'no hold info'); assert.ok(s.hold.pnl > 30, 'pnl ' + s.hold.pnl); assert.ok(['HOLD', 'WATCH', 'SELL', 'BUY MORE'].includes(s.signal));
+  assert.ok(s.levels.mc.stop > 0); assert.ok(s.journal && s.journal.buy && s.journal.sell && s.journal.add);
+  assert.ok(store.local['peak_' + MINT] > 0, 'peak not saved');
+});
+await test('a soft SELL is not shown on the first look (confirmation), end to end', async () => {
+  await store.local.set({ ['hold_' + MINT]: { entryMc: price * 1e9 / 0.6, text: '170k', since: Date.now() - 120000 } });   // down ~40%: past the stop
+  listeners.message({ type: 'REFRESH_NOW' }, {}, () => {});
+  await sleep(1300);
+  const early = [...sent].reverse().find(m => m.type === 'SIGNAL_UPDATE' && m.state.hold)?.state;
+  assert.ok(early && early.hold.pnl < -30, 'pnl ' + early?.hold?.pnl);
+  assert.notEqual(early.signal, 'SELL', 'SELL should wait for the confirmation (3 s) unless it is a hard exit');
+  assert.match(early.reasons.map(r => r.txt).join(' '), /Stop loss|Confirming/);
+  await sleep(3500);
+  assert.equal(last().signal, 'SELL'); assert.ok(store.local.journal.some(e => e.kind === 'SELL'), 'SELL should be journaled');
+  await store.local.remove(['hold_' + MINT]);
+});
+await test('RugCheck outage does not break the signal', async () => {
+  rugMode = 'down'; listeners.message({ type: 'REFRESH_NOW' }, {}, () => {}); await sleep(1500);
+  const s = last(); assert.equal(s.status, 'ok'); assert.ok(s.risk, 'previous risk result should be kept');
+});
+await test('settings change is picked up live', async () => {
+  const before = calls.dexPair; store.local.cfg = { v: 4, interval: 5, need: 3, stop: 30, trail: 20, minLiq: 5000, risk: 'warn', posUsd: 100, flowEvery: 8, timeStop: 10, rugKey: '', sound: true, confirm: 3, buyMore: true };
+  listeners.changed({ cfg: { newValue: store.local.cfg } }, 'local'); await sleep(2500);
+  assert.ok(calls.dexPair - before <= 2, 'polling should slow to 5 s, saw ' + (calls.dexPair - before) + ' calls in 2.5 s');
+});
+await test('a failing price feed marks data stale instead of crashing', async () => {
+  const realFetch = globalThis.fetch; globalThis.fetch = async u => { if (String(u).includes('api.dexscreener.com')) throw new Error('network down'); return realFetch(u); };
+  store.local.cfg.interval = 1; listeners.changed({ cfg: { newValue: store.local.cfg } }, 'local'); await sleep(2500);
+  assert.equal(last().status, 'stale'); globalThis.fetch = realFetch;
+});
+await test('Terminal (trade.padre.gg) page with a pair address resolves to the coin', async () => {
+  urlNow = `https://trade.padre.gg/trade/solana/${PAIR}`; listeners.activated({ tabId: 7 }); await sleep(2500);
+  const s = last(); assert.equal(s.mint, PAIR); assert.equal(s.status, 'ok'); assert.equal(s.data.symbol, 'SIM'); assert.equal(s.paused, false);
+});
+await test('Axiom page and the page script both work; SPA coin change is followed', async () => {
+  urlNow = `https://axiom.trade/meme/${PAIR}`; listeners.message({ type: 'PAGE', url: urlNow, dom: null }, { tab: { active: true } }, () => {}); await sleep(300);
+  assert.equal(last().mint, PAIR);
+  listeners.message({ type: 'PAGE', url: `https://gmgn.ai/sol/token/${MINT}`, dom: null }, { tab: { active: true } }, () => {}); await sleep(2200);
+  assert.equal(last().mint, MINT); assert.equal(last().status, 'ok');
+});
+await test('an unsupported site pauses; a wallet page is not treated as a coin', async () => {
+  urlNow = 'https://example.com/'; listeners.activated({ tabId: 7 }); await sleep(300);
+  assert.equal(last().paused, true);
+  urlNow = `https://gmgn.ai/sol/address/${WALLET}`; listeners.activated({ tabId: 7 }); await sleep(300);
+  assert.equal(last().status, 'nocoin'); assert.equal(last().paused, false);
+});
+await test('switching coins resets state (older page script message still works)', async () => {
+  listeners.message({ type: 'PAGE', url: `https://gmgn.ai/sol/token/${MINT}`, dom: null }, { tab: { active: true } }, () => {}); await sleep(1500);
+  assert.equal(last().status, 'ok');
+  listeners.message({ type: 'COIN_DETECTED', mint: null }, { tab: { active: true } }, () => {}); await sleep(300);
+  assert.equal(last().status, 'nocoin');
+});
+
+console.log(failures ? `\n${failures} failure(s)` : '\nsimulation passed');
+process.exit(failures ? 1 : 0);

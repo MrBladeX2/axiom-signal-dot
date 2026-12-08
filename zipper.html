@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Signal Dot: make the zip</title>
+<style>
+  body { margin:0; padding:16px; background:#0d131f; color:#e8edf6; font:15px/1.5 system-ui, -apple-system, sans-serif; }
+  h1 { font-size:18px; margin:0 0 8px; }
+  p { margin:0 0 12px; color:#8a9bb8; }
+  button { display:block; width:100%; margin:12px 0; padding:14px; font-size:16px; font-weight:700; background:#27d980; color:#06210f; border:0; border-radius:10px; }
+  button.alt { background:#62c6ff; }
+  button[disabled] { background:#243049; color:#5f6f8d; }
+  pre { white-space:pre-wrap; font:12px/1.45 ui-monospace, SFMono-Regular, monospace; color:#8a9bb8; margin:0; }
+  .bad { color:#ff5c5c; }
+</style>
+</head>
+<body>
+<h1>Axiom Signal Dot → zip</h1>
+<p id="sub">Reading the project files…</p>
+<button id="zip" disabled>Download the zip</button>
+<button id="pc" class="alt" disabled>Download one page for the PC</button>
+<pre id="log"></pre>
+<script>
+const FILES = ['manifest.json', 'background.js', 'engine.js', 'feeds.js', 'learn.js', 'sites.js', 'content.js', 'sidepanel.html', 'sidepanel.css',
+  'sidepanel.js', 'package.json', 'README.md', 'train.py', 'test/background.sim.mjs', 'test/engine.test.mjs', 'test/learn.test.mjs', 'test/parity.py', 'test/sites.test.mjs'];
+const $ = id => document.getElementById(id);
+const files = [];
+
+function logLine(s, bad) {
+  const p = document.createElement('span');
+  p.className = bad ? 'bad' : '';
+  p.textContent = s + '\n';
+  $('log').append(p);
+}
+
+function crc32(u8) {
+  let c = ~0;
+  for (let i = 0; i < u8.length; i++) { c ^= u8[i]; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xEDB88320 & -(c & 1)); }
+  return ~c >>> 0;
+}
+
+// A zip with stored (uncompressed) entries, so it needs nothing but this file.
+function zip(list) {
+  const enc = new TextEncoder(), parts = [], central = [];
+  let off = 0;
+  const u16 = (a, v, o) => { a[o] = v & 255; a[o + 1] = (v >>> 8) & 255; };
+  const u32 = (a, v, o) => { a[o] = v & 255; a[o + 1] = (v >>> 8) & 255; a[o + 2] = (v >>> 16) & 255; a[o + 3] = (v >>> 24) & 255; };
+  for (const item of list) {
+    const path = item[0], text = item[1];
+    const name = enc.encode('axiom-signal-dot/' + path), data = enc.encode(text), crc = crc32(data);
+    const lh = new Uint8Array(30 + name.length);
+    u32(lh, 0x04034b50, 0); u16(lh, 20, 4); u16(lh, 0x0800, 6); u16(lh, 0, 8); u16(lh, 0, 10); u16(lh, 0x2821, 12);
+    u32(lh, crc, 14); u32(lh, data.length, 18); u32(lh, data.length, 22); u16(lh, name.length, 26); u16(lh, 0, 28);
+    lh.set(name, 30);
+    parts.push(lh, data);
+    const cd = new Uint8Array(46 + name.length);
+    u32(cd, 0x02014b50, 0); u16(cd, 20, 4); u16(cd, 20, 6); u16(cd, 0x0800, 8); u16(cd, 0, 10); u16(cd, 0, 12); u16(cd, 0x2821, 14);
+    u32(cd, crc, 16); u32(cd, data.length, 20); u32(cd, data.length, 24); u16(cd, name.length, 28); u16(cd, 0, 30); u16(cd, 0, 32);
+    u16(cd, 0, 34); u16(cd, 0, 36); u32(cd, 0, 38); u32(cd, off, 42);
+    cd.set(name, 46);
+    central.push(cd);
+    off += 30 + name.length + data.length;
+  }
+  const cdLen = central.reduce((s, b) => s + b.length, 0);
+  const eocd = new Uint8Array(22);
+  u32(eocd, 0x06054b50, 0); u16(eocd, 0, 4); u16(eocd, 0, 6); u16(eocd, list.length, 8); u16(eocd, list.length, 10);
+  u32(eocd, cdLen, 12); u32(eocd, off, 16); u16(eocd, 0, 20);
+  return new Blob(parts.concat(central, [eocd]), { type: 'application/zip' });
+}
+
+function save(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+}
+
+// One self-contained page for the PC: the files travel inside it and the PC's browser builds the same zip.
+function pcPage() {
+  const json = JSON.stringify(files).replace(/</g, '\\u003C');   // escapes <script and </script so the data cannot end the script early
+  const open = '<' + 'script>';
+  const close = '</' + 'script>';
+  return '<!doctype html><meta charset="utf-8"><title>Signal Dot zip</title>' +
+    '<style>body{margin:0;padding:16px;background:#0d131f;color:#e8edf6;font:15px/1.5 system-ui,sans-serif}' +
+    'button{padding:14px 20px;font-size:16px;font-weight:700;background:#27d980;color:#06210f;border:0;border-radius:10px}</style>' +
+    '<h1>Signal Dot: download the zip</h1><p>Click the button, then unzip the file.</p><button id="b">Download zip</button>' +
+    open + 'var FILES = ' + json + ';' + close +
+    open + [crc32, zip, save].map(f => f.toString()).join('\n') + '\n' +
+    'document.getElementById("b").onclick = function () { save(zip(FILES), "axiom-signal-dot.zip"); };' + close;
+}
+
+async function load() {
+  const bad = [];
+  for (const p of FILES) {
+    try {
+      const r = await fetch(p, { cache: 'no-store' });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const text = await r.text();
+      if (!text.length) throw new Error('empty');
+      files.push([p, text]);
+      logLine('ok   ' + p + ' (' + text.length + ' bytes)');
+    } catch (e) { bad.push(p); logLine('FAIL ' + p + ': ' + e.message, true); }
+  }
+  const total = files.reduce((s, f) => s + f[1].length, 0);
+  $('sub').textContent = bad.length
+    ? 'Read ' + files.length + ' of ' + FILES.length + ' files. The ones marked FAIL could not be read here.'
+    : 'All ' + files.length + ' files read (' + Math.round(total / 1024) + ' KB). Tap the first button.';
+  $('zip').disabled = !files.length;
+  $('pc').disabled = !files.length;
+}
+
+$('zip').onclick = () => { save(zip(files), 'axiom-signal-dot.zip'); $('sub').textContent = 'Zip sent to your downloads. Send that file to your PC.'; };
+$('pc').onclick = () => { save(new Blob([pcPage()], { type: 'text/html' }), 'signal-dot-for-pc.html'); $('sub').textContent = 'Page sent to your downloads. Open it on your PC and click its button.'; };
+load();
+</script>
+</body>
+</html>

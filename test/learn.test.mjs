@@ -1,0 +1,154 @@
+// Run: node test/learn.test.mjs
+// Learner checks on synthetic prices: labels, no look-ahead, pump events, the gate (noise must fail, a planted pattern must pass),
+// mistakes and the model choice. They show the rules work on made-up markets. They do not show the learner makes money.
+import assert from 'node:assert/strict';
+import { FEAT_TEXT, labelAt, labelCoin, snapshot, addRows, fitGate, auc, pickModel, pumpExplain, mistakeCard } from '../learn.js';
+import { dense } from '../engine.js';
+
+let fails = 0;
+const test = async (name, fn) => { try { await fn(); console.log('ok   ' + name); } catch (e) { fails++; console.log('FAIL ' + name + '\n     ' + e.message); } };
+const rng = seed => { let s = seed >>> 0; return () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296); };
+const gauss = r => Math.sqrt(-2 * Math.log(r() || 1e-9)) * Math.cos(2 * Math.PI * r());
+const T0 = 1.8e9;   // a whole minute, in seconds
+
+// rows [ts,o,h,l,c,v] from closes: each candle opens at the previous close
+const rowsFrom = (closes, vol = 100) => closes.map((c, i) => { const o = i ? closes[i - 1] : c; return [T0 + i * 60, o, Math.max(o, c), Math.min(o, c), c, vol]; });
+function walk(r, n, vol) {   // random walk with wicks
+  const rows = []; let p = 1;
+  for (let i = 0; i < n; i++) {
+    const o = p; p = p * (1 + vol * gauss(r)); const c = p;
+    rows.push([T0 + i * 60, o, Math.max(o, c) * (1 + 0.5 * vol * Math.abs(gauss(r))), Math.min(o, c) * (1 - 0.5 * vol * Math.abs(gauss(r))), c, 100 * Math.exp(gauss(r) * 0.8 + 5)]);
+  }
+  return rows;
+}
+function planted(r, n) {   // a volume burst with a 3% move, then a 10-candle run in the same direction (up or down)
+  const rows = []; let p = 1, i = 0;
+  const push = (o, c, v) => { rows.push([T0 + i * 60, o, Math.max(o, c) * 1.002, Math.min(o, c) * 0.998, c, v]); i++; p = c; };
+  while (i < n) {
+    if (r() < 0.05 && i + 11 < n) {
+      const up = r() < 0.5;
+      push(p, p * (up ? 1.03 : 0.97), 1000);
+      for (let k = 0; k < 10; k++) push(p, p * (up ? 1.045 : 0.955), 100);
+    } else push(p, p * (1 + 0.02 * gauss(r)), 100);
+  }
+  return rows;
+}
+
+// ---------- labels ----------
+await test('labels: the stop counts first when both barriers sit in one candle', () => {
+  const closes = Array(30).fill(1), rows = rowsFrom(closes);
+  rows[16] = [rows[16][0], 1, 1.15, 0.9, 1, 100];   // +12% target and -8% stop both touched in candle 16
+  const lb = labelAt(dense(rows), 15, 10);
+  assert.equal(lb.d, 1); assert.equal(lb.u, 0); assert.ok(Math.abs(lb.r + 0.08) < 1e-12, 'r ' + lb.r); assert.equal(lb.stop, 8);
+});
+await test('labels: the target counts when only the target is touched', () => {
+  const rows = rowsFrom(Array(30).fill(1));
+  rows[16] = [rows[16][0], 1, 1.13, 0.99, 1, 100];
+  const lb = labelAt(dense(rows), 15, 10);
+  assert.equal(lb.u, 1); assert.equal(lb.d, 0); assert.ok(Math.abs(lb.r - 0.12) < 1e-12, 'r ' + lb.r);
+});
+
+// ---------- pumps ----------
+await test('one pump event per run, at the first crossing (a planted spike)', () => {
+  const closes = Array(100).fill(1); closes.push(1.4); while (closes.length < 131) closes.push(1.4);
+  const r = labelCoin('MINT', rowsFrom(closes));
+  assert.equal(r.pumps.length, 1, 'pumps ' + r.pumps.length);
+  assert.equal(r.pumps[0].t, T0 + 90 * 60);   // the first candle whose next 10 minutes reach the 40% high (candle 100)
+});
+
+// ---------- no look-ahead and labelled once ----------
+await test('features at a candle do not change when later candles are removed', () => {
+  const rows = walk(rng(9), 200, 0.03);
+  const full = labelCoin('M', rows), cut = labelCoin('M', rows.slice(0, 150));
+  const byT = new Map(full.samples.map(s => [s.t, s]));
+  assert.ok(cut.samples.length > 100);
+  for (const s of cut.samples) assert.deepEqual(s.f, byT.get(s.t).f, 'features changed at ' + s.t);
+});
+await test('labelling in two passes gives the same samples and pumps as one pass', () => {
+  const rows = walk(rng(4), 150, 0.03);
+  const full = labelCoin('M', rows);
+  const a = labelCoin('M', rows.slice(0, 90));
+  const b = labelCoin('M', rows, { doneTo: a.doneTo, prevPump: a.prevPump });
+  const two = [...a.samples, ...b.samples];
+  assert.equal(two.length, full.samples.length);
+  two.forEach((s, k) => { const g = full.samples[k]; assert.equal(s.t, g.t); assert.deepEqual(s.f, g.f); assert.equal(s.u, g.u); assert.equal(s.d, g.d); });
+  assert.equal(a.pumps.length + b.pumps.length, full.pumps.length);
+});
+await test('the journal snapshot is the stored sample for the same candle', () => {
+  const rows = walk(rng(12), 200, 0.03);
+  const snap = snapshot(rows.slice(0, 100), (rows[199][0] + 60) * 1000);
+  const sample = labelCoin('M', rows).samples.find(s => s.t === rows[99][0]);
+  assert.equal(snap.t, rows[99][0]); assert.ok(sample, 'no stored sample at that candle');
+  assert.deepEqual(snap.f, sample.f);
+});
+
+// ---------- gate ----------
+await test('AUC: perfect ranking is 1, reversed is 0, a known mixed case is 0.75', () => {
+  assert.equal(auc([0.1, 0.2, 0.8, 0.9], [0, 0, 1, 1]), 1);
+  assert.equal(auc([0.9, 0.8, 0.2, 0.1], [0, 0, 1, 1]), 0);
+  assert.ok(Math.abs(auc([0.1, 0.4, 0.35, 0.8], [0, 0, 1, 1]) - 0.75) < 1e-12);
+});
+await test('noise fails the gate: neither side is counted', async () => {
+  const r = rng(21), samples = [];
+  for (let k = 0; k < 20; k++) samples.push(...labelCoin('N' + k, walk(r, 400, 0.04)).samples);
+  const res = await fitGate(samples);
+  assert.ok(res.ready, res.why);
+  assert.equal(res.stats.useUp, false, 'AUC up ' + res.stats.aucUp);
+  assert.equal(res.stats.useDown, false, 'AUC down ' + res.stats.aucDown);
+});
+await test('a planted pattern passes the gate on time it never trained on', async () => {
+  const r = rng(33), samples = [];
+  for (let k = 0; k < 30; k++) samples.push(...labelCoin('P' + k, planted(r, 300)).samples);
+  const res = await fitGate(samples);
+  assert.ok(res.ready, res.why);
+  assert.ok(res.stats.aucUp > 0.6 && res.stats.aucDown > 0.6, `AUC up ${res.stats.aucUp} down ${res.stats.aucDown}`);
+  assert.ok(res.stats.useUp || res.stats.useDown, 'at least one side should be counted on a planted pattern');
+});
+
+// ---------- pumps and mistakes ----------
+await test('pump explanation waits for 30 pumps, then names the feature that separates them', () => {
+  const r = rng(7), samples = Array.from({ length: 400 }, () => ({ f: Array.from({ length: 14 }, () => r()) }));
+  const few = pumpExplain(Array.from({ length: 29 }, () => ({ f: samples[0].f })), samples);
+  assert.equal(few.top, null); assert.equal(few.n, 29);
+  const pumps = Array.from({ length: 30 }, (_, k) => ({ f: samples[k].f.map((v, j) => (j === 3 ? v + 5 : v)) }));
+  const ex = pumpExplain(pumps, samples);
+  assert.equal(ex.top[0].name, FEAT_TEXT[3]); assert.equal(ex.top[0].dir, 'higher'); assert.equal(ex.top[0].hit, 30);
+});
+await test('a BUY that hit the stop first counts as a mistake; BUYs not yet labelled are pending', () => {
+  const samples = [], journal = [];
+  for (let k = 0; k < 25; k++) {
+    const f = Array.from({ length: 14 }, (_, j) => (j === 0 ? 2 : 0) + k * 0.001);
+    samples.push({ m: 'A' + k, t: T0, f, u: 0, d: 1, p: 0, r: -0.08 });
+    journal.push({ kind: 'BUY', mint: 'A' + k, t: 0, f, ft: T0 });
+    const g = Array.from({ length: 14 }, () => k * 0.001);
+    samples.push({ m: 'W' + k, t: T0, f: g, u: 1, d: 0, p: 0, r: 0.12 });
+    journal.push({ kind: 'BUY', mint: 'W' + k, t: 0, f: g, ft: T0 });
+  }
+  journal.push({ kind: 'BUY', mint: 'Z', t: 0, f: Array(14).fill(0), ft: T0 });   // no label yet
+  journal.push({ kind: 'SELL', mint: 'A0', t: 0, f: Array(14).fill(0), ft: T0 }); // SELLs are not BUYs
+  const m = mistakeCard(journal, samples);
+  assert.equal(m.fail, 25); assert.equal(m.all, 50); assert.equal(m.pending, 1); assert.equal(m.shown, true);
+  assert.equal(m.top[0].name, FEAT_TEXT[0]); assert.equal(m.top[0].dir, 'higher');
+});
+
+// ---------- storage and model choice ----------
+await test('storage: duplicates are dropped and the rolling cap keeps the newest', () => {
+  const store = [], keys = new Set();
+  const rows = Array.from({ length: 10 }, (_, i) => ({ m: 'M', t: T0 + i * 60, f: [], u: 0, d: 0 }));
+  assert.equal(addRows(store, keys, rows, 6), 10);
+  assert.equal(store.length, 6); assert.equal(store[0].t, T0 + 4 * 60);
+  assert.equal(addRows(store, keys, rows.slice(5), 6), 0, 'duplicates added again');
+  assert.equal(keys.size, 6);
+});
+await test('model choice per side: the learner first, then model.json, else nothing', () => {
+  const learner = { okUp: true, okDown: false, pUp: 0.3, baseUp: 0.1, pDown: 0.2, baseDown: 0.2, tp: 12, sl: 8, horizon: 10 };
+  const file = { okUp: false, okDown: true, pUp: 0.1, baseUp: 0.1, pDown: 0.4, baseDown: 0.2, tp: 15, sl: 10, horizon: 10 };
+  const m = pickModel(learner, file);
+  assert.equal(m.okUp, true); assert.equal(m.src.up, 'learner');
+  assert.equal(m.okDown, true); assert.equal(m.src.down, 'model.json'); assert.equal(m.pDown, 0.4);
+  assert.equal(pickModel(null, null), null);
+  assert.equal(pickModel({ ...learner, okUp: false }, null).okUp, false);
+});
+
+console.log(fails ? `\n${fails} test(s) FAILED` : '\nall tests passed');
+process.exit(fails ? 1 : 0);
