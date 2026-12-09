@@ -174,6 +174,20 @@ function renderMistakes() {
 }
 function showLearn(v) { learn = v || null; renderLearn(); renderPumps(); renderMistakes(); }
 
+// Pair watcher: background.js writes the newest Solana pools to storage about once a minute while the panel is open.
+function renderNewPairs(v) {
+  const c = $('newPairs'); c.replaceChildren(); c.hidden = !v?.list?.length; if (c.hidden) return;
+  c.append(el('p', '', 'New Solana pairs'));
+  c.append(el('p', 'mute', `Newest first. Updated ${age((Date.now() - v.at) / 60000)} ago.`));
+  for (const p of v.list.slice(0, 10)) {
+    const row = el('div', 'kv'), open = el('button', '', `${usd(p.liq)} liquidity, ${p.buys}/${p.sells} buys/sells 5m. Open`);
+    open.onclick = () => chrome.tabs.create({ url: `https://dexscreener.com/solana/${p.pair}` });
+    row.append(el('span', '', `${p.name.split(' / ')[0] || '?'}, ${p.created ? age((Date.now() - p.created) / 60000) + ' old' : 'age unknown'}`), open);
+    c.append(row);
+  }
+  c.append(el('p', 'mute', 'Open loads the pair on DexScreener; the dot then follows it.'));
+}
+
 // Sound: a rising two-tone on BUY, a three-tone on SELL while holding. Browsers only allow audio after you have clicked in the panel once.
 function beep(freqs) {
   try {
@@ -234,7 +248,8 @@ function saveCfg() {
 document.addEventListener('click', () => { try { audio ??= new AudioContext(); audio.resume?.(); } catch (e) {} }, { once: true });
 
 chrome.storage.local.get('learn_view').then(({ learn_view }) => showLearn(learn_view));
-chrome.storage.onChanged.addListener((c, area) => { if (area === 'local' && c.learn_view) showLearn(c.learn_view.newValue); });
+chrome.storage.onChanged.addListener((c, area) => { if (area === 'local' && c.learn_view) showLearn(c.learn_view.newValue); if (area === 'local' && c.new_pairs) renderNewPairs(c.new_pairs.newValue); });
+chrome.storage.local.get('new_pairs').then(({ new_pairs }) => renderNewPairs(new_pairs));
 $('export').onclick = async () => {
   const b = $('export'), { learn_samples = [] } = await chrome.storage.local.get('learn_samples');
   try { await navigator.clipboard.writeText(JSON.stringify({ features: FEATS, samples: learn_samples })); b.textContent = `Copied ${learn_samples.length} samples`; }

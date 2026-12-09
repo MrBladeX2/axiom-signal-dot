@@ -63,6 +63,9 @@ globalThis.fetch = async (url) => {
     calls.rug++; if (rugMode === 'down') return json({}, false, 503);
     return json({ score_normalised: 12, risks: [{ name: 'Mutable metadata', level: 'warn' }], lpLockedPct: 100 });
   }
+  if (url.includes('/new_pools')) return json({ data: [{ id: 'solana_' + PAIR, type: 'pool', attributes: { address: PAIR, name: 'SIM / SOL', pool_created_at: '2026-12-09T00:10:00Z', reserve_in_usd: '42000',
+    fdv_usd: '9', transactions: { m5: { buys: 3, sells: 1 } }, volume_usd: { m5: '500' }, price_change_percentage: { m5: '1' } },
+    relationships: { base_token: { data: { id: 'solana_' + MINT } }, dex: { data: { id: 'pumpswap' } } } }] });
   throw new Error('unexpected url ' + url);
 };
 
@@ -91,6 +94,10 @@ await test('the learner refits in the background, the price loop keeps running, 
   const v = store.local.learn_view; assert.ok(v, 'no learner view saved');
   assert.ok(v.n >= 1500, 'samples ' + v.n); assert.ok(v.coins >= 30, 'coins ' + v.coins); assert.ok(v.fitAt > 0, 'no fit ran');
   assert.ok(calls.dexPair >= 2, 'price loop stalled: ' + calls.dexPair);
+});
+await test('the pair watcher stores the newest pools for the panel', () => {
+  const np = store.local.new_pairs; assert.ok(np && np.list.length === 1, 'no new pairs stored');
+  assert.equal(np.list[0].base, MINT); assert.equal(np.list[0].liq, 42000);
 });
 await test('order flow, risk and holders reach the panel', () => {
   const s = last(); assert.ok(s.flow && s.flow.on && s.flow.f60.n > 20, 'flow ' + JSON.stringify(s.flow && s.flow.f60?.n));

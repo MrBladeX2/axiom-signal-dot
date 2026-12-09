@@ -3,7 +3,7 @@
 // Advisory only: nothing here trades, signs, or touches Simora.
 
 export const DEF = { v: 4, minLiq: 5000, interval: 1, need: 3, stop: 30, trail: 20, risk: 'penalize', posUsd: 100, flowEvery: 3, timeStop: 10, rugKey: '', sound: true, confirm: 3, buyMore: true };
-export const THRESH = { 2: 25, 3: 40, 4: 55 };   // score (-100..+100) needed for BUY: Aggressive / Balanced / Cautious
+export const THRESH = { 2: 25, 3: 30, 4: 55 };   // score (-100..+100) needed for BUY: Aggressive / Balanced / Cautious
 export const HZ = [60, 300, 900];                 // journal follow-up horizons, seconds
 export const loadCfg = s => ({ ...DEF, ...s, interval: (s?.v >= 2 && s.interval) || DEF.interval });
 
@@ -243,7 +243,7 @@ export function evaluate(tape, d, cfg, now = Date.now()) {
   const score = clamp(sum(Object.values(G)), -100, 100);
   const grp = ['flow', 'trend', 'vol', 'model'], pos = grp.filter(g => G[g] > 0).length, neg = grp.filter(g => G[g] < 0).length;
   const fresh = !tape.okAt || now - tape.okAt < 6000;
-  const selling = (f15.n >= 4 && f15.imb < -0.3) || (mom15 != null && mom15 <= -3);
+  const selling = (f15.n >= 4 && f15.imb < -0.3) || (mom15 != null && mom15 <= -6);   // a 3% dip in 15 s is ordinary memecoin noise
   let signal = 'WAIT', gate = null;
   if (score >= thr) {
     if (pos < 2) gate = 'Score is high but only one factor group agrees';

@@ -2,13 +2,16 @@
 // Each host has its own request budget and back-off, so a rate limit on one source (say GeckoTerminal)
 // never freezes the others. Public limits: DexScreener 300/min, GeckoTerminal 30/min, RugCheck 3/s keyless-friendly.
 const H = { dex: { cap: 270 }, gt: { cap: 26 }, rug: { cap: 20 } };
-for (const k in H) Object.assign(H[k], { calls: [], backoff: 0, lat: null, okAt: 0, err: null });
+for (const k in H) Object.assign(H[k], { calls: [], backoff: 0, lat: null, okAt: 0, err: null, fails: 0, bstatus: 429 });
 export const health = () => Object.fromEntries(Object.entries(H).map(([k, h]) => [k, { lat: h.lat, okAt: h.okAt, err: h.err, wait: Math.max(0, h.backoff - Date.now()) }]));
 export const canCall = k => Date.now() >= H[k].backoff && H[k].calls.filter(t => t > Date.now() - 60000).length < H[k].cap;
+// A host that fails is paused 1 s, 2 s, 4 s ... up to 10 s, instead of a timeout on every second. A 429 pauses for its Retry-After.
+const holdOff = (h, ms, status) => { h.backoff = Date.now() + ms; h.bstatus = status; };
+const backoffMs = h => Math.min(10000, 1000 * 2 ** Math.min(4, h.fails++));
 
 async function http(k, url, headers) {
   const h = H[k], now = Date.now();
-  if (now < h.backoff) throw Object.assign(new Error('backing off'), { status: 429, local: true });
+  if (now < h.backoff) throw Object.assign(new Error('backing off'), { status: h.bstatus, local: true });
   h.calls = h.calls.filter(t => t > now - 60000);
   if (h.calls.length >= h.cap) throw Object.assign(new Error('request budget used'), { status: 429, local: true });
   h.calls.push(now);
@@ -16,10 +19,11 @@ async function http(k, url, headers) {
   try {
     const r = await fetch(url, { cache: 'no-store', headers, signal: AbortSignal.timeout(8000) });
     h.lat = Math.round(performance.now() - t0);
-    if (r.status === 429) { const ra = +r.headers.get('retry-after'); h.backoff = Date.now() + (ra > 0 ? ra * 1000 : 30000); throw Object.assign(new Error('HTTP 429'), { status: 429 }); }
+    if (r.status === 429) { const ra = +r.headers.get('retry-after'); holdOff(h, ra > 0 ? ra * 1000 : 30000, 429); throw Object.assign(new Error('HTTP 429'), { status: 429 }); }
+    if (r.status >= 500) { holdOff(h, backoffMs(h), 503); throw Object.assign(new Error('HTTP ' + r.status), { status: 503 }); }
     if (!r.ok) throw Object.assign(new Error('HTTP ' + r.status), { status: r.status });
-    const j = await r.json(); h.okAt = Date.now(); h.err = null; return j;
-  } catch (e) { h.err = e.message || String(e); throw e; }
+    const j = await r.json(); h.okAt = Date.now(); h.err = null; h.fails = 0; return j;
+  } catch (e) { h.err = e.message || String(e); if (!e.status) holdOff(h, backoffMs(h), 503); throw e; }   // network error or timeout: pause this host
 }
 
 // ---------- DexScreener (price, liquidity, market cap, 5m counts) ----------
@@ -62,6 +66,17 @@ export async function gtCandles(pair, limit = 120) {   // [ts,o,h,l,c,v] oldest 
 export async function gtHolders(mint) {   // optional: only present when GeckoTerminal has holder data for the token
   const hd = (await http('gt', `${GT}/tokens/${mint}/info`, GTH))?.data?.attributes?.holders;
   return hd ? { count: hd.count ?? null, top10: hd.distribution_percentage?.top_10 ?? null } : null;
+}
+
+// ---------- new pairs (GeckoTerminal new pools, newest first) for the pair watcher ----------
+export async function newPools() { return parseNewPools(await http('gt', `${GT}/new_pools`, GTH)); }
+export function parseNewPools(j) {   // fields read leniently; rows without a pair or a token address are dropped
+  return (j?.data || []).map(p => {
+    const a = p.attributes || {}, rel = p.relationships || {}, tx = a.transactions?.m5 || {}, ch = a.price_change_percentage?.m5;
+    return { pair: a.address || null, base: String(rel.base_token?.data?.id || '').replace(/^solana_/, '') || null, name: a.name || '', dex: String(rel.dex?.data?.id || ''),
+      created: Date.parse(a.pool_created_at) || 0, liq: +a.reserve_in_usd || 0, fdv: +a.fdv_usd || 0, vol5: +a.volume_usd?.m5 || 0,
+      buys: tx.buys || 0, sells: tx.sells || 0, ch5: ch != null && ch !== '' ? +ch : null };
+  }).filter(x => x.pair && x.base);
 }
 
 // ---------- RugCheck (mint/freeze authority, holder concentration, LP, rugged flag) ----------

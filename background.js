@@ -141,6 +141,12 @@ async function resolveJournal(tape, d) {   // price the open follow-ups: the coi
   jSave();
 }
 
+// ---------- pair watcher: the newest Solana pools, for the panel's "New Solana pairs" list ----------
+async function watchNewPairs() {
+  const list = await F.newPools();
+  await chrome.storage.local.set({ new_pairs: { at: Date.now(), list } });
+}
+
 // ---------- holding alerts with the panel closed ----------
 // While a coin is held, an alarm runs every 30 s (Chrome's minimum) and checks the coin on screen. A hard exit can be about 30 s late,
 // and a soft SELL needs two checks. Only SELL is notified, and only when the panel is closed.
@@ -188,6 +194,7 @@ async function refresh() {
       return;
     }
     if (S.mint !== mint) return;   // user switched coins mid-request
+    if (!raw && tape.pair && S.data) return setState({ status: 'stale', health: F.health() });   // a blank reply for a coin we already follow: keep the last data
     if (!raw) return setState({ status: 'nodata', signal: null, data: null, reasons: [], health: F.health() });
 
     const d = F.parse(raw), now = Date.now();
@@ -245,6 +252,7 @@ async function tick() {
   await loadLearn();
   every('save', LEARN.flushMs, saveLearn);          // background tasks: never block the price loop below
   every('fit', LEARN.refitMs, refitLearn);
+  every('newpairs', 60000, watchNewPairs);            // the pair watcher: one GeckoTerminal call a minute
   const s = await getState();
   if (s.mint && !s.paused) await refresh().catch(() => {});
   clearTimeout(timer);                              // other ticks may have queued one meanwhile: keep a single chain

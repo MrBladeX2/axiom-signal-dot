@@ -15,6 +15,7 @@ jobs:
       - run: node test/engine.test.mjs
       - run: node test/sites.test.mjs
       - run: node test/learn.test.mjs
+      - run: node test/newpairs.test.mjs
       - run: node test/background.sim.mjs
       - uses: actions/setup-python@v5
         with:

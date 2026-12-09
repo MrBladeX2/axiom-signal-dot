@@ -1,4 +1,4 @@
-# Axiom Signal Dot v2.2
+# Axiom Signal Dot v2.5
 
 A persistent side-panel dot for the coin you are viewing on **Axiom, GMGN, Terminal (Padre), Photon, BullX or DexScreener**: green BUY, amber WAIT, and (only when you press Holding) HOLD / WATCH / SELL / BUY MORE.
 It reads public market data only. No API key needed, no login, no wallet, no trades, and it never reads or touches any paper-trading extension (Simora included).
@@ -8,6 +8,12 @@ It reads public market data only. No API key needed, no login, no wallet, no tra
 2. `chrome://extensions` > **Developer mode** > **Load unpacked** (or the reload arrow if upgrading). Chrome 116 or newer.
 3. Open a coin on Axiom, click the toolbar icon. Your old settings carry over; new ones start at sensible defaults.
 4. **To move it to a PC:** open the panel and tap **Make a zip**. The page it opens reads these files and downloads `axiom-signal-dot.zip`; send that file to your PC, unzip it, and load the folder with **Load unpacked**. If your browser cannot save the zip there, the same page offers a single HTML file to open on the PC instead.
+
+## New in 2.5: fewer disconnects, a pair watcher, more BUYs
+- **DexScreener no longer drops out on errors.** A network error, timeout or 5xx pauses that source for 1 s, then 2 s, 4 s and so on up to 10 s. Before, it retried every second, each try waiting up to 8 s. A 429 still pauses for the Retry-After time.
+- **A blank reply keeps the last data.** If DexScreener returns nothing for a coin you already follow, the panel shows "stale" with the last numbers instead of "No market data".
+- **Pair watcher.** While the panel is open, the worker reads GeckoTerminal's newest Solana pools once a minute. The **New Solana pairs** card lists the 10 newest with liquidity and 5-minute buys and sells. **Open** loads that pair in a new DexScreener tab, and the dot follows it.
+- **More BUYs.** Balanced now needs a score of 30 (was 40). The "selling right now" gate waits for a 6% drop in 15 seconds (was 3%), since a 3% dip is ordinary memecoin noise. Aggressive and Cautious are unchanged. The journal shows whether 30 is too loose for you.
 
 ## New in 2.2: one pooled learner, pump explanations, mistake review
 - **One learner for every coin.** When you open a coin, its last 1000 one-minute candles are labelled once (stop = 2.5 x its 1m ATR%, kept 8-30%; target = 1.5 x the stop; 10 candles to act; pump = a 30% rise within 10 minutes). The samples from all coins you open are pooled in `learn_samples` (rolled at 20,000) and a logistic model is refitted every 5 minutes while the panel is open, when 100 or more samples are new. It is the same fit as `train.py`, in JavaScript.
@@ -45,11 +51,12 @@ It reads public market data only. No API key needed, no login, no wallet, no tra
 | DexScreener | price, liquidity, market cap, 5m volume and counts | every 1 s (setting) | 300 / min |
 | GeckoTerminal trades | last 300 trades with side, USD size, wallet | every 3 s (setting) | 30 / min, shared |
 | GeckoTerminal candles and holders | 1m candles (1000 on the first look at a coin, for the learner; 120 after), top-10 holder share if available | 30 s / 3 min | (same 30 / min) |
+| GeckoTerminal new pools | newest Solana pools for the pair watcher | every 60 s | (same 30 / min) |
 | RugCheck | token safety report | every 2 min | free tier, optional key in Settings |
 
 The deepest pool is re-checked every 20 s and followed if another pool gets 1.5x the liquidity (for example after a migration).
 The three dots at the top of the panel show each feed's health (hover for latency). "Newest trade Ns old" shows how far behind the trade feed is.
-These indexers lag the chain by a few seconds, so this is near real time, not tick-by-tick. A 429 pauses only the source that returned it.
+These indexers lag the chain by a few seconds, so this is near real time, not tick-by-tick. A 429 pauses only the source that returned it; a network error or 5xx pauses that source for 1 s, then backs off to 10 s.
 
 ## How the score works
 Six groups add points (each group is capped):
@@ -60,7 +67,7 @@ Six groups add points (each group is capped):
 - **risk** (down to -25): RugCheck flags. Settings: lower the score / show only / off. A rugged flag or a 25% liquidity drop is the only hard stop.
 - **model** (+/-12): the pooled learner (or `model.json`), only for a side that beat chance on data it never trained on.
 
-BUY thresholds: Aggressive 25, Balanced 40, Cautious 55. When the score is high but BUY is withheld, the panel says why
+BUY thresholds: Aggressive 25, Balanced 30, Cautious 55. When the score is high but BUY is withheld, the panel says why
 (only one group agrees, sellers are hitting it in the last 15 s, or the price feed is stale).
 When a setup is forming the panel shows a plan: entry, stop (2.5x the 1m ATR, kept between 8% and your stop setting), two targets, and the price impact of your size.
 
