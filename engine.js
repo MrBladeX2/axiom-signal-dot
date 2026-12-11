@@ -2,10 +2,15 @@
 // Pure functions only (no chrome.*, no fetch), so background.js and test/engine.test.mjs import the same code.
 // Advisory only: nothing here trades, signs, or touches Simora.
 
-export const DEF = { v: 4, minLiq: 5000, interval: 1, need: 3, stop: 30, trail: 20, risk: 'penalize', posUsd: 100, flowEvery: 3, timeStop: 10, rugKey: '', sound: true, confirm: 3, buyMore: true };
+export const DEF = { v: 5, minLiq: 5000, interval: 1, need: 3, stop: 30, trail: 20, risk: 'penalize', posUsd: 100, flowEvery: 3, timeStop: 10, rugKey: '', sound: true, confirm: 6, buyMore: true, openOn: 'axiom' };
 export const THRESH = { 2: 25, 3: 30, 4: 55 };   // score (-100..+100) needed for BUY: Aggressive / Balanced / Cautious
 export const HZ = [60, 300, 900];                 // journal follow-up horizons, seconds
-export const loadCfg = s => ({ ...DEF, ...s, interval: (s?.v >= 2 && s.interval) || DEF.interval });
+// Settings saved before v2.6 (cfg.v below 5) with the old 3-second SELL confirmation move to the new 6-second default.
+export const loadCfg = s => {
+  const c = { ...DEF, ...s, interval: (s?.v >= 2 && s.interval) || DEF.interval };
+  if ((s?.v ?? 0) < 5 && c.confirm === 3) c.confirm = DEF.confirm;
+  return c;
+};
 
 // ---------- small helpers ----------
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));

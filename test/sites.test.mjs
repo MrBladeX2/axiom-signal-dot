@@ -4,7 +4,7 @@
 // Photon and BullX the exact token-page paths are not documented anywhere I could find, so detection there is deliberately
 // lenient (any Solana address in the path or in an address/token/mint parameter). A wrong guess shows as "no market data", never a crash.
 import assert from 'node:assert/strict';
-import { siteOf, coinFromUrl, B58 } from '../sites.js';
+import { siteOf, coinFromUrl, B58, OPEN } from '../sites.js';
 
 let fails = 0;
 const test = (name, fn) => { try { fn(); console.log('ok   ' + name); } catch (e) { fails++; console.log('FAIL ' + name + '\n     ' + e.message); } };
@@ -48,6 +48,12 @@ test('Photon and BullX', () => {
 test('DexScreener: /solana/<pair> only', () => {
   assert.equal(coinFromUrl(`https://dexscreener.com/solana/${PAIR}`), PAIR);
   assert.equal(coinFromUrl(`https://dexscreener.com/bsc/${EVM}`), null); assert.equal(coinFromUrl('https://dexscreener.com/solana'), null);
+});
+test('pair watcher links read back as the same coin on the same site', () => {
+  for (const id of Object.keys(OPEN)) {
+    const u = OPEN[id](PAIR, MINT), want = ['gmgn', 'terminal', 'bullx'].includes(id) ? MINT : PAIR;
+    assert.equal(siteOf(u)?.id, id, u); assert.equal(coinFromUrl(u), want, u);
+  }
 });
 test('unsupported pages never produce a coin', () => {
   for (const u of [`https://example.com/meme/${PAIR}`, `https://axiom.trade.evil.com/meme/${PAIR}`, `chrome://extensions/${MINT}`, undefined, '']) assert.equal(coinFromUrl(u), null, String(u));

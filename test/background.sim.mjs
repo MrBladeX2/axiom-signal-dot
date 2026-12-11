@@ -117,9 +117,9 @@ await test('a soft SELL is not shown on the first look (confirmation), end to en
   await sleep(1300);
   const early = [...sent].reverse().find(m => m.type === 'SIGNAL_UPDATE' && m.state.hold)?.state;
   assert.ok(early && early.hold.pnl < -30, 'pnl ' + early?.hold?.pnl);
-  assert.notEqual(early.signal, 'SELL', 'SELL should wait for the confirmation (3 s) unless it is a hard exit');
+  assert.notEqual(early.signal, 'SELL', 'SELL should wait for the confirmation (6 s) unless it is a hard exit');
   assert.match(early.reasons.map(r => r.txt).join(' '), /Stop loss|Confirming/);
-  await sleep(3500);
+  await sleep(6500);
   assert.equal(last().signal, 'SELL'); assert.ok(store.local.journal.some(e => e.kind === 'SELL'), 'SELL should be journaled');
   await store.local.remove(['hold_' + MINT]);
 });

@@ -41,3 +41,16 @@ export function coinFromUrl(url) {
       return p.map(lastB58).find(Boolean) || fromParams(u);
   }
 }
+
+
+
+// Where the pair watcher opens a coin: the page of the site you chose in Settings. Built from the same address formats coinFromUrl reads;
+// test/sites.test.mjs checks each one reads back as the coin. Whether each site then loads that page is not verified here.
+export const OPEN = {
+  axiom: pair => `https://axiom.trade/meme/${pair}`,
+  gmgn: (pair, mint) => `https://gmgn.ai/sol/token/${mint}`,
+  terminal: (pair, mint) => `https://trade.padre.gg/trade/solana/${mint}`,
+  photon: pair => `https://photon-sol.tinyastro.io/en/lp/${pair}`,
+  bullx: (pair, mint) => `https://neo.bullx.io/terminal?chainId=${SOLANA_CHAIN_ID}&address=${mint}`,
+  dexscreener: pair => `https://dexscreener.com/solana/${pair}`
+};

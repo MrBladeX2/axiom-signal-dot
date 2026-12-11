@@ -1,5 +1,6 @@
 // Axiom Signal Dot v2 - side panel (the display). Renders whatever state the background worker sends.
 import { loadCfg, usd, mcFmt } from './engine.js';
+import { OPEN, SITES } from './sites.js';
 import { FEATS, LEARN } from './learn.js';
 
 const $ = id => document.getElementById(id);
@@ -131,7 +132,7 @@ function renderJournal(s) {
   c.append(kv('SELL: price fell further within 5m', `${p(j.sell.down5)} (${j.sell.n} signals)`));
   if (j.sell.nAfter) c.append(kv('SELL: pumped +5% within 60s', `${p(j.sell.rev5)} (${j.sell.nAfter} signals)`));
   if (j.add?.n) c.append(kv('BUY MORE: price higher after 5m', `${p(j.add.up5)} (${j.add.n} signals)`));
-  if (j.sell.nAfter >= 8 && j.sell.rev5 >= 0.25) c.append(el('p', 'mute', 'Your SELLs are being reversed often. Try the 6-second SELL confirmation in Settings.'));
+  if (j.sell.nAfter >= 8 && j.sell.rev5 >= 0.25) c.append(el('p', 'mute', 'Your SELLs are being reversed often. Check the SELL confirmation in Settings.'));
   if (j.buy.n < 20) c.append(el('p', 'mute', 'Keep it running: about 20 BUY signals are needed before these numbers mean much.'));
 }
 
@@ -181,11 +182,11 @@ function renderNewPairs(v) {
   c.append(el('p', 'mute', `Newest first. Updated ${age((Date.now() - v.at) / 60000)} ago.`));
   for (const p of v.list.slice(0, 10)) {
     const row = el('div', 'kv'), open = el('button', '', `${usd(p.liq)} liquidity, ${p.buys}/${p.sells} buys/sells 5m. Open`);
-    open.onclick = () => chrome.tabs.create({ url: `https://dexscreener.com/solana/${p.pair}` });
+    open.onclick = () => chrome.tabs.create({ url: (OPEN[cfg.openOn] || OPEN.axiom)(p.pair, p.base) });
     row.append(el('span', '', `${p.name.split(' / ')[0] || '?'}, ${p.created ? age((Date.now() - p.created) / 60000) + ' old' : 'age unknown'}`), open);
     c.append(row);
   }
-  c.append(el('p', 'mute', 'Open loads the pair on DexScreener; the dot then follows it.'));
+  c.append(el('p', 'mute', 'Open loads the pair on ' + (SITES.find(s => s.id === cfg.openOn)?.name || 'Axiom') + '; the dot then follows it.'));
 }
 
 // Sound: a rising two-tone on BUY, a three-tone on SELL while holding. Browsers only allow audio after you have clicked in the panel once.
@@ -236,12 +237,12 @@ chrome.runtime.onMessage.addListener(m => { if (m.type === 'SIGNAL_UPDATE') { st
 $('refresh').onclick = () => chrome.runtime.sendMessage({ type: 'REFRESH_NOW' });
 
 // Settings
-const FIELDS = ['minLiq', 'interval', 'need', 'stop', 'trail', 'posUsd', 'flowEvery', 'timeStop', 'rugKey', 'confirm'];
+const FIELDS = ['minLiq', 'interval', 'need', 'stop', 'trail', 'posUsd', 'flowEvery', 'timeStop', 'rugKey', 'confirm', 'openOn'];
 function fillCfg(c) { for (const k of FIELDS) $(k).value = c[k]; $('riskMode').value = c.risk; $('sound').checked = !!c.sound; $('buyMore').checked = !!c.buyMore; }
 chrome.storage.local.get('cfg').then(({ cfg: saved }) => { cfg = loadCfg(saved); fillCfg(cfg); });
 function saveCfg() {
-  cfg = { v: 4, minLiq: +$('minLiq').value || 0, interval: +$('interval').value, need: +$('need').value, stop: +$('stop').value || 30, trail: +$('trail').value || 20,
-    risk: $('riskMode').value, posUsd: +$('posUsd').value || 100, flowEvery: +$('flowEvery').value || 3, timeStop: +$('timeStop').value || 10, rugKey: $('rugKey').value.trim(), sound: $('sound').checked, confirm: +$('confirm').value, buyMore: $('buyMore').checked };
+  cfg = { v: 5, minLiq: +$('minLiq').value || 0, interval: +$('interval').value, need: +$('need').value, stop: +$('stop').value || 30, trail: +$('trail').value || 20,
+    risk: $('riskMode').value, posUsd: +$('posUsd').value || 100, flowEvery: +$('flowEvery').value || 3, timeStop: +$('timeStop').value || 10, rugKey: $('rugKey').value.trim(), sound: $('sound').checked, confirm: +$('confirm').value, buyMore: $('buyMore').checked, openOn: $('openOn').value };
   chrome.storage.local.set({ cfg });
 }
 [...FIELDS, 'riskMode', 'sound', 'buyMore'].forEach(id => ($(id).onchange = saveCfg));

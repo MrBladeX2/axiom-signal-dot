@@ -1,4 +1,4 @@
-# Axiom Signal Dot v2.5
+# Axiom Signal Dot v2.6
 
 A persistent side-panel dot for the coin you are viewing on **Axiom, GMGN, Terminal (Padre), Photon, BullX or DexScreener**: green BUY, amber WAIT, and (only when you press Holding) HOLD / WATCH / SELL / BUY MORE.
 It reads public market data only. No API key needed, no login, no wallet, no trades, and it never reads or touches any paper-trading extension (Simora included).
@@ -9,10 +9,15 @@ It reads public market data only. No API key needed, no login, no wallet, no tra
 3. Open a coin on Axiom, click the toolbar icon. Your old settings carry over; new ones start at sensible defaults.
 4. **To move it to a PC:** open the panel and tap **Make a zip**. The page it opens reads these files and downloads `axiom-signal-dot.zip`; send that file to your PC, unzip it, and load the folder with **Load unpacked**. If your browser cannot save the zip there, the same page offers a single HTML file to open on the PC instead.
 
+## New in 2.6: pairs open on your site, slower SELLs
+
+- **Pair watcher opens on your site.** **Open** on a new pair now opens it on the site you pick under Settings > **Open new pairs on** (Axiom by default; GMGN, Terminal, Photon, BullX or DexScreener). The dot then follows that tab. The links use the same address formats the panel already reads. They are checked against those formats in tests, but I could not open the live sites to confirm each one loads the pair.
+- **SELL waits 6 seconds by default** (was 3). A soft exit must stay true for 6 s before SELL, so a dip that bounces within that time no longer sells. Saved settings from before 2.6 that still had 3 s move to 6 s; pick Instant or 3 s in Settings to change it. Hard exits (liquidity pulled, rug, crash, whale dump) still fire at once. Check the journal's "SELL: pumped +5% within 60s" line to see whether it helped.
+
 ## New in 2.5: fewer disconnects, a pair watcher, more BUYs
 - **DexScreener no longer drops out on errors.** A network error, timeout or 5xx pauses that source for 1 s, then 2 s, 4 s and so on up to 10 s. Before, it retried every second, each try waiting up to 8 s. A 429 still pauses for the Retry-After time.
 - **A blank reply keeps the last data.** If DexScreener returns nothing for a coin you already follow, the panel shows "stale" with the last numbers instead of "No market data".
-- **Pair watcher.** While the panel is open, the worker reads GeckoTerminal's newest Solana pools once a minute. The **New Solana pairs** card lists the 10 newest with liquidity and 5-minute buys and sells. **Open** loads that pair in a new DexScreener tab, and the dot follows it.
+- **Pair watcher.** While the panel is open, the worker reads GeckoTerminal's newest Solana pools once a minute. The **New Solana pairs** card lists the 10 newest with liquidity and 5-minute buys and sells. **Open** loads that pair on the site you chose in Settings, and the dot follows it.
 - **More BUYs.** Balanced now needs a score of 30 (was 40). The "selling right now" gate waits for a 6% drop in 15 seconds (was 3%), since a 3% dip is ordinary memecoin noise. Aggressive and Cautious are unchanged. The journal shows whether 30 is too loose for you.
 
 ## New in 2.2: one pooled learner, pump explanations, mistake review
@@ -26,7 +31,7 @@ It reads public market data only. No API key needed, no login, no wallet, no tra
 
 ## New in 2.1: fixes for SELL-then-pump, BUY MORE, more sites
 **Why SELL could fire right before a pump.** Three things in 2.0 could sell the bottom of a shakeout: one-tick spikes triggered exits at once, the 60-second flow reading stayed negative for a minute after buyers had already stepped back in, and one big sell counted as a dump even when price barely moved. 2.1 changes that:
-- **Hard vs soft exits.** Hard exits still fire instantly: liquidity pulled or rugged, a 20% crash in 15 s, a whale dump while price is falling, a stop blown through by 50%. Soft exits (stop loss, break-even, trailing stop, bearish score, profit exhaustion, a whale sell with no price damage) must last the **SELL confirmation** time (Settings: Instant / 3 s default / 6 s). While it counts down the dot is amber and says so.
+- **Hard vs soft exits.** Hard exits still fire instantly: liquidity pulled or rugged, a 20% crash in 15 s, a whale dump while price is falling, a stop blown through by 50%. Soft exits (stop loss, break-even, trailing stop, bearish score, profit exhaustion, a whale sell with no price damage) must last the **SELL confirmation** time (Settings: Instant / 3 s / 6 s, default 6 s since 2.6). While it counts down the dot is amber and says so.
 - **Absorption check.** A soft SELL is held back (amber, with the reason) while buyers are stepping in over the last 15 s and price is ticking up. It stops holding back once the loss reaches 1.25x your stop distance.
 - **BUY MORE (option, on by default).** If a SELL fired and, within 5 minutes, price is up at least 5% from where it fired (or 1.5x the coin's 1m ATR, whichever is larger) with buyers behind it, the dot says **BUY MORE** and explains why. It never appears after a hard exit (a rug is not a shakeout). Turn it off in Settings.
 - **The journal now follows every SELL for 60 s.** The panel shows how often a SELL was followed by a +5% pump, and suggests the 6-second confirmation if that happens often (8+ SELLs, 25%+ reversed). That gives you the real number for "it pumps right after SELL" instead of a feeling.
@@ -143,3 +148,8 @@ It also means it cannot see your paper positions. Press Holding and type your en
 - It does not see who bundled or sniped a launch, dev wallet history or social data. RugCheck's holder-concentration flags are the closest it gets.
 - Position-size price impact uses a constant-product estimate, and launchpad curves differ, so treat it as a rough guide.
 - Advisory only, not financial advice. After you see the dot, paper trade manually in Simora's own panel.
+
+
+
+## Tester poster
+`marketing/tester-poster.html` is a 9:16 poster (1080 x 1920) recruiting 15 free testers for TikTok. Open it in a browser and screenshot it at that size. It is not part of the extension and is not in the zip.

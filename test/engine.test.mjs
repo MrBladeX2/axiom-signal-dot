@@ -196,8 +196,8 @@ const bearish = (m, o = {}) => ({ ...m.res, score: -35, signal: 'WAIT', flow: { 
 test('soft SELL waits out the confirmation time, a hard exit does not', () => {
   const m = baseOk(), entry = m.d.mc / 0.65, base = bearish(m), mem = {};   // down 35%: stop loss (soft)
   const at = ms => holdEval(base, m.d, { entryMc: entry }, entry, cfg, NOW + ms, mem);
-  const a = at(0); assert.equal(a.signal, 'WATCH'); assert.match(a.reasons.join(' '), /Stop loss hit/); assert.match(a.reasons.join(' '), /Confirming the exit: 3s/);
-  assert.equal(at(1000).signal, 'WATCH'); assert.equal(at(2900).signal, 'WATCH'); assert.equal(at(3000).signal, 'SELL');
+  const a = at(0); assert.equal(a.signal, 'WATCH'); assert.match(a.reasons.join(' '), /Stop loss hit/); assert.match(a.reasons.join(' '), /Confirming the exit: 6s/);
+  assert.equal(at(1000).signal, 'WATCH'); assert.equal(at(5900).signal, 'WATCH'); assert.equal(at(6000).signal, 'SELL');
   // the condition clears for a tick: the timer starts over
   holdEval({ ...base, score: 10 }, { ...m.d, mc: entry * 0.9 }, { entryMc: entry }, entry, cfg, NOW + 3500, mem);
   assert.equal(at(4000).signal, 'WATCH', 'timer should restart after the condition cleared');
