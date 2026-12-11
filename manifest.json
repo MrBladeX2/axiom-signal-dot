@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Axiom Signal Dot",
-  "version": "2.6.0",
+  "version": "2.8.0",
   "description": "Live BUY / WAIT / SELL dot for the coin you are viewing on Axiom, GMGN, Terminal, Photon, BullX or DexScreener, from real trades, order flow, chart and token-safety data.",
   "minimum_chrome_version": "116",
   "permissions": [
@@ -21,7 +21,8 @@
     "*://www.dexscreener.com/*",
     "https://api.dexscreener.com/*",
     "https://api.geckoterminal.com/*",
-    "https://api.rugcheck.xyz/*"
+    "https://api.rugcheck.xyz/*",
+    "https://api.mainnet-beta.solana.com/*"
   ],
   "background": {
     "service_worker": "background.js",

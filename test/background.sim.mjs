@@ -5,8 +5,8 @@
 import assert from 'node:assert/strict';
 
 const MINT = 'DAauoRhXGTdPEQZvimj81ahwMT54i4QsCXX6aR7fZDWr', PAIR = 'A13BWj1t5TfDhmactFFKkBA7cmRUf9ryHbTHzUMJiUdb', WALLET = '9BB6NFEcjBCtnNLFko2FqVQBq8HHM13kCyYcdQbgpump';
-const sent = [], listeners = {}, store = { local: {}, session: {} }, calls = { dexPair: 0, trades: 0, candles: 0, rug: 0, info: 0, discover: 0 };
-let failures = 0, price = 1e-4, rugMode = 'ok', urlNow = `https://gmgn.ai/sol/token/${MINT}`;
+const sent = [], notes = [], listeners = {}, store = { local: {}, session: {} }, calls = { dexPair: 0, trades: 0, candles: 0, rug: 0, info: 0, discover: 0 };
+let failures = 0, price = 1e-4, rugMode = 'ok', rpcMode = 'ok', walletMode = 'none', urlNow = `https://gmgn.ai/sol/token/${MINT}`;
 process.on('unhandledRejection', e => { failures++; console.log('UNHANDLED REJECTION', e); });
 const area = a => ({
   get: async k => (k == null ? { ...store[a] } : Object.fromEntries((Array.isArray(k) ? k : [k]).filter(x => x in store[a]).map(x => [x, structuredClone(store[a][x])]))),
@@ -29,7 +29,7 @@ globalThis.chrome = {
   action: { onClicked: ev('clicked'), setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {} },
   sidePanel: { open: async () => {} },
   alarms: { create: () => {}, clear: async () => {}, onAlarm: ev('alarm') },
-  notifications: { create: async () => {} }
+  notifications: { create: async (id, o) => { notes.push({ id, ...o }); } }
 };
 
 const pair = () => ({ chainId: 'solana', dexId: 'pumpswap', pairAddress: PAIR, baseToken: { address: MINT, symbol: 'SIM' }, quoteToken: { symbol: 'SOL' },
@@ -37,9 +37,14 @@ const pair = () => ({ chainId: 'solana', dexId: 'pumpswap', pairAddress: PAIR, b
   priceChange: { m5: 6, h1: 30 }, pairCreatedAt: Date.now() - 25 * 60000 });
 const isoNoMs = ms => new Date(ms).toISOString().replace(/\.\d+Z$/, 'Z');
 const json = (o, ok = true, status = 200) => ({ ok, status, headers: { get: () => null }, json: async () => o });
-globalThis.fetch = async (url) => {
+globalThis.fetch = async (url, opts = {}) => {
   url = String(url); const last = url.split('?')[0].split('/').pop();
   if (url.includes('model.json')) return json({}, false, 404);
+  if (url.includes('api.mainnet-beta.solana.com')) {   // the Solana RPC: the wallet holds MINT only when walletMode is 'holding'
+    if (rpcMode === 'down') throw new Error('rpc unreachable');
+    const prog = JSON.parse(opts.body).params[1].programId, mine = prog === 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA' && walletMode === 'holding';
+    return json({ jsonrpc: '2.0', id: 1, result: { value: mine ? [{ account: { data: { parsed: { info: { mint: MINT, tokenAmount: { uiAmount: 100000 } } } } } }] : [] } });
+  }
   if (url.includes('api.dexscreener.com')) {   // behaves like the real API: a mint finds its pairs, a pair address only answers the pair endpoint
     if (url.includes('/token-pairs/v1/solana/')) { calls.discover++; return json(last === MINT ? [pair()] : []); }
     if (url.includes('/latest/dex/tokens/')) return json({ pairs: last === MINT ? [pair()] : null });
@@ -159,6 +164,60 @@ await test('switching coins resets state (older page script message still works)
   listeners.message({ type: 'COIN_DETECTED', mint: null }, { tab: { active: true } }, () => {}); await sleep(300);
   assert.equal(last().status, 'nocoin');
 });
+
+await test('a held coin is checked while another coin is on screen: a hard stop notifies SELL, the panel keeps its coin', async () => {
+  await store.local.set({ ['hold_' + MINT]: { entryMc: price * 1e9 / 0.5, text: '2x', since: Date.now() - 120000 } });   // down 50%: past 1.5x the stop
+  urlNow = `https://axiom.trade/meme/${PAIR}`; listeners.message({ type: 'PAGE', url: urlNow, dom: null }, { tab: { active: true } }, () => {}); await sleep(300);
+  notes.length = 0; await listeners.alarm({ name: 'hold' }); await sleep(500);
+  assert.equal(last().mint, PAIR, 'the panel must keep the coin on screen');
+  assert.ok(notes.some(n => n.title === 'SELL SIM'), 'no SELL notification: ' + JSON.stringify(notes));
+  await store.local.remove(['hold_' + MINT]);
+});
+await test('a held coin is checked while the page is unsupported: a soft stop waits for the confirmation, then notifies SELL', async () => {
+  store.local.cfg = { ...store.local.cfg, v: 5, confirm: 3 }; listeners.changed({ cfg: { newValue: store.local.cfg } }, 'local');
+  await store.local.set({ ['hold_' + PAIR]: { entryMc: price * 1e9 / 0.65, text: '-35%', since: Date.now() - 120000 } });   // down 35%: a soft stop, confirmed for 3 s
+  urlNow = 'https://example.com/'; listeners.activated({ tabId: 7 }); await sleep(300);
+  assert.equal(last().paused, true);
+  notes.length = 0; await listeners.alarm({ name: 'hold' }); await sleep(400);
+  assert.equal(notes.length, 0, 'a soft stop must not notify on its first check');
+  await sleep(3300); await listeners.alarm({ name: 'hold' }); await sleep(400);
+  assert.ok(notes.some(n => n.title === 'SELL SIM'), 'no SELL notification after the confirmation: ' + JSON.stringify(notes));
+  await store.local.remove(['hold_' + PAIR]);
+});
+const setWallet = async () => { listeners.changed({ cfg: { newValue: store.local.cfg } }, 'local'); await sleep(800); };
+await test('a wallet holding turns Holding on by itself, with no button press', async () => {
+  walletMode = 'holding'; store.local.cfg = { ...store.local.cfg, wallet: WALLET }; await setWallet();
+  const h = store.local['hold_' + MINT];
+  assert.ok(h && h.auto === true, 'no automatic hold: ' + JSON.stringify(h));
+  assert.deepEqual(store.local.wallet_held.list, [MINT]); assert.ok(store.local.wallet_held.at > 0);
+});
+await test('when the wallet no longer holds the coin, the automatic hold goes away', async () => {
+  walletMode = 'none'; await setWallet();
+  assert.equal(store.local['hold_' + MINT], undefined, 'automatic hold kept after the coin was sold');
+  assert.deepEqual(store.local.wallet_held.list, []);
+});
+await test('a hold set by hand is never removed by the wallet check', async () => {
+  await store.local.set({ ['hold_' + MINT]: { entryMc: 5e4, text: '50k', since: Date.now() } });
+  walletMode = 'none'; await setWallet();
+  assert.ok(store.local['hold_' + MINT], 'manual hold removed'); assert.equal(store.local['hold_' + MINT].auto, undefined);
+  await store.local.remove(['hold_' + MINT]);
+});
+await test('a holding the user turned off by hand is not put back while the wallet keeps it', async () => {
+  await store.local.set({ wallet_dismissed: [MINT] }); walletMode = 'holding'; await setWallet();
+  assert.equal(store.local['hold_' + MINT], undefined, 'dismissed holding came back');
+  assert.deepEqual(store.local.wallet_dismissed, [MINT]);
+  walletMode = 'none'; await setWallet();
+  assert.deepEqual(store.local.wallet_dismissed, [], 'dismissal not cleared once the wallet let go');
+});
+await test('a failed wallet lookup keeps the last result instead of dropping holdings', async () => {
+  walletMode = 'holding'; await setWallet();
+  assert.ok(store.local['hold_' + MINT]?.auto, 'setup: holding not detected');
+  rpcMode = 'down'; await setWallet();
+  assert.ok(store.local['hold_' + MINT]?.auto, 'a failed lookup removed the holding');
+  rpcMode = 'ok'; walletMode = 'none'; await setWallet();
+});
+
+console.log(failures ? `\n${failures} failure(s)` : '\nsimulation passed');
 
 console.log(failures ? `\n${failures} failure(s)` : '\nsimulation passed');
 process.exit(failures ? 1 : 0);

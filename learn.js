@@ -93,10 +93,15 @@ export async function fitLogistic(X, y, { it = LEARN.fitIters, lr = LEARN.fitLr,
   return { w: Array.from(w), b };
 }
 
-// Rank-based AUC. Ties keep their position order, as numpy's stable argsort does in train.py.
+// Rank-based AUC. Tied scores share the average of their ranks (same in train.py), so the order of equal scores cannot move the AUC.
 export function auc(p, y) {
   const n = p.length, ord = Array.from({ length: n }, (_, i) => i).sort((a, b) => p[a] - p[b]);
-  const rank = new Float64Array(n); ord.forEach((idx, k) => { rank[idx] = k + 1; });
+  const rank = new Float64Array(n);
+  for (let i = 0; i < n;) {
+    let j = i; while (j + 1 < n && p[ord[j + 1]] === p[ord[i]]) j++;
+    for (let k = i; k <= j; k++) rank[ord[k]] = (i + j) / 2 + 1;
+    i = j + 1;
+  }
   let n1 = 0, rs = 0;
   for (let i = 0; i < n; i++) if (y[i]) { n1++; rs += rank[i]; }
   const n0 = n - n1;

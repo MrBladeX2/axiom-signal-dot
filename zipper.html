@@ -25,6 +25,22 @@
 const FILES = ['manifest.json', 'background.js', 'engine.js', 'feeds.js', 'learn.js', 'sites.js', 'content.js', 'sidepanel.html', 'sidepanel.css',
   'sidepanel.js', 'package.json', 'README.md', 'train.py', 'test/background.sim.mjs', 'test/engine.test.mjs', 'test/learn.test.mjs', 'test/parity.py', 'test/sites.test.mjs'];
 const $ = id => document.getElementById(id);
+// The notification icon, drawn here (the repo has no binary files). It is checked as a 128 x 128 PNG before it goes in the zip.
+const ICON = 'icons/icon128.png';
+const ALL = [...FILES, ICON];
+async function iconB64() {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = 'rgb(13,19,31)'; g.fillRect(0, 0, 128, 128);
+  g.fillStyle = 'rgb(34,211,107)'; g.beginPath(); g.arc(63.5, 63.5, 43.5, 0, 2 * Math.PI); g.fill();
+  const blob = await new Promise(res => c.toBlob(res, 'image/png'));
+  if (!blob) throw new Error('the page could not make a PNG');
+  const u8 = new Uint8Array(await blob.arrayBuffer());
+  const w = ((u8[16] << 24) | (u8[17] << 16) | (u8[18] << 8) | u8[19]) >>> 0, h = ((u8[20] << 24) | (u8[21] << 16) | (u8[22] << 8) | u8[23]) >>> 0;
+  if (u8[0] !== 0x89 || u8[1] !== 0x50 || u8[2] !== 0x4e || u8[3] !== 0x47 || w !== 128 || h !== 128) throw new Error('not a 128 x 128 PNG');
+  let s = ''; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode.apply(null, u8.subarray(i, i + 8192));
+  return btoa(s);
+}
 const files = [];
 
 function logLine(s, bad) {
@@ -48,7 +64,7 @@ function zip(list) {
   const u32 = (a, v, o) => { a[o] = v & 255; a[o + 1] = (v >>> 8) & 255; a[o + 2] = (v >>> 16) & 255; a[o + 3] = (v >>> 24) & 255; };
   for (const item of list) {
     const path = item[0], text = item[1];
-    const name = enc.encode('axiom-signal-dot/' + path), data = enc.encode(text), crc = crc32(data);
+    const name = enc.encode('axiom-signal-dot/' + path), data = item[2] === 'b64' ? Uint8Array.from(atob(text), c => c.charCodeAt(0)) : enc.encode(text), crc = crc32(data);
     const lh = new Uint8Array(30 + name.length);
     u32(lh, 0x04034b50, 0); u16(lh, 20, 4); u16(lh, 0x0800, 6); u16(lh, 0, 8); u16(lh, 0, 10); u16(lh, 0x2821, 12);
     u32(lh, crc, 14); u32(lh, data.length, 18); u32(lh, data.length, 22); u16(lh, name.length, 26); u16(lh, 0, 28);
@@ -94,8 +110,9 @@ function pcPage() {
 
 async function load() {
   const bad = [];
-  for (const p of FILES) {
+  for (const p of ALL) {
     try {
+      if (p === ICON) { files.push([p, await iconB64(), 'b64']); logLine('ok   ' + p + ' (drawn here, 128 x 128 PNG)'); continue; }
       const r = await fetch(p, { cache: 'no-store' });
       if (!r.ok) throw new Error('HTTP ' + r.status);
       const text = await r.text();
@@ -106,7 +123,7 @@ async function load() {
   }
   const total = files.reduce((s, f) => s + f[1].length, 0);
   $('sub').textContent = bad.length
-    ? 'Read ' + files.length + ' of ' + FILES.length + ' files. The ones marked FAIL could not be read here.'
+    ? 'Read ' + files.length + ' of ' + ALL.length + ' files. The ones marked FAIL could not be read here.'
     : 'All ' + files.length + ' files read (' + Math.round(total / 1024) + ' KB). Tap the first button.';
   $('zip').disabled = !files.length;
   $('pc').disabled = !files.length;

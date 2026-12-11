@@ -1,7 +1,7 @@
 // Axiom Signal Dot v2 - data feeds. Every network call lives here.
 // Each host has its own request budget and back-off, so a rate limit on one source (say GeckoTerminal)
 // never freezes the others. Public limits: DexScreener 300/min, GeckoTerminal 30/min, RugCheck 3/s keyless-friendly.
-const H = { dex: { cap: 270 }, gt: { cap: 26 }, rug: { cap: 20 } };
+const H = { dex: { cap: 270 }, gt: { cap: 26 }, rug: { cap: 20 }, rpc: { cap: 20 } };
 for (const k in H) Object.assign(H[k], { calls: [], backoff: 0, lat: null, okAt: 0, err: null, fails: 0, bstatus: 429 });
 export const health = () => Object.fromEntries(Object.entries(H).map(([k, h]) => [k, { lat: h.lat, okAt: h.okAt, err: h.err, wait: Math.max(0, h.backoff - Date.now()) }]));
 export const canCall = k => Date.now() >= H[k].backoff && H[k].calls.filter(t => t > Date.now() - 60000).length < H[k].cap;
@@ -9,7 +9,7 @@ export const canCall = k => Date.now() >= H[k].backoff && H[k].calls.filter(t =>
 const holdOff = (h, ms, status) => { h.backoff = Date.now() + ms; h.bstatus = status; };
 const backoffMs = h => Math.min(10000, 1000 * 2 ** Math.min(4, h.fails++));
 
-async function http(k, url, headers) {
+async function http(k, url, headers, body) {
   const h = H[k], now = Date.now();
   if (now < h.backoff) throw Object.assign(new Error('backing off'), { status: h.bstatus, local: true });
   h.calls = h.calls.filter(t => t > now - 60000);
@@ -17,7 +17,7 @@ async function http(k, url, headers) {
   h.calls.push(now);
   const t0 = performance.now();
   try {
-    const r = await fetch(url, { cache: 'no-store', headers, signal: AbortSignal.timeout(8000) });
+    const r = await fetch(url, { cache: 'no-store', headers, method: body ? 'POST' : 'GET', body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(8000) });
     h.lat = Math.round(performance.now() - t0);
     if (r.status === 429) { const ra = +r.headers.get('retry-after'); holdOff(h, ra > 0 ? ra * 1000 : 30000, 429); throw Object.assign(new Error('HTTP 429'), { status: 429 }); }
     if (r.status >= 500) { holdOff(h, backoffMs(h), 503); throw Object.assign(new Error('HTTP ' + r.status), { status: 503 }); }
@@ -92,4 +92,31 @@ export function parseRug(j) {   // defensive: field names are read leniently so 
     : risks.some(r => r.level === 'danger' || r.level === 'error') ? 'danger' : risks.some(r => r.level === 'warn') ? 'warn' : 'good';
   const has = re => risks.some(r => re.test(r.name));
   return { level, score: norm ?? raw, rugged: j.rugged === true, mintAuth: has(/mint authority/i), freezeAuth: has(/freeze authority/i), lpLocked: j.lpLockedPct ?? null, risks, at: Date.now() };
+}
+
+
+
+// ---------- Wallet check: token balances of a public address (read-only; never a key or a seed phrase) ----------
+const RPC = 'https://api.mainnet-beta.solana.com', TOKEN_PROGRAMS = ['TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'];   // classic SPL and Token-2022
+export async function walletBalances(owner) {   // Map mint -> amount held (only amounts above zero)
+  const bal = new Map();
+  for (const programId of TOKEN_PROGRAMS) {
+    const j = await http('rpc', RPC, { 'content-type': 'application/json' }, { jsonrpc: '2.0', id: 1, method: 'getTokenAccountsByOwner', params: [owner, { programId }, { encoding: 'jsonParsed' }] });
+    if (j?.error) throw new Error('RPC: ' + (j.error.message || 'error'));
+    for (const a of j?.result?.value || []) {
+      const info = a.account?.data?.parsed?.info, amt = +info?.tokenAmount?.uiAmount || 0;
+      if (info?.mint && amt > 0) bal.set(info.mint, (bal.get(info.mint) || 0) + amt);
+    }
+  }
+  return bal;
+}
+export async function mintPrices(mints) {   // USD price of each mint from its deepest pool (30 mints per call)
+  const px = {}, liq = {};
+  for (let i = 0; i < mints.length; i += 30) {
+    for (const p of await dexTokens(mints.slice(i, i + 30))) {
+      const m = p.baseToken?.address, l = p.liquidity?.usd || 0;
+      if (m && l >= (liq[m] ?? -1)) { liq[m] = l; px[m] = +p.priceUsd || 0; }
+    }
+  }
+  return px;
 }

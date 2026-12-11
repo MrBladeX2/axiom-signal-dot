@@ -148,23 +148,73 @@ async function watchNewPairs() {
 }
 
 // ---------- holding alerts with the panel closed ----------
-// While a coin is held, an alarm runs every 30 s (Chrome's minimum) and checks the coin on screen. A hard exit can be about 30 s late,
-// and a soft SELL needs two checks. Only SELL is notified, and only when the panel is closed.
+// While a coin is held, an alarm runs every 30 s (Chrome's minimum). Every held coin is checked, even when another coin or an unsupported
+// page is on screen (see checkHeld). A hard exit can be about 30 s late, and a soft SELL needs two checks.
+// Only SELL is notified, and only when the panel is closed.
+const heldMem = {};   // per held coin between checks: the SELL confirmation timer, and whether SELL was already notified
 async function syncAlarm() {
   try {
     const all = await chrome.storage.local.get(null);
-    if (Object.keys(all).some(k => k.startsWith('hold_') && all[k])) chrome.alarms.create('hold', { periodInMinutes: 0.5 });
+    if (Object.keys(all).some(k => k.startsWith('hold_') && all[k]) || all.cfg?.wallet) chrome.alarms.create('hold', { periodInMinutes: 0.5 });
     else chrome.alarms.clear('hold');
   } catch (e) {}
 }
+// Wallet check: the token balances of the public address in Settings become holds, so Holding turns on by itself. Balances are read only.
+// A balance worth less than WALLET_MIN_USD is dust, not a holding. A failed lookup throws before anything is written, so the last result stays.
+// A hold this adds is marked auto. One the user turned off by hand is remembered in wallet_dismissed until the wallet stops holding the coin.
+const WALLET_MIN_USD = 5;
+async function syncWallet() {
+  await ensureCfg();
+  const owner = cfg.wallet || '';
+  const { wallet_dismissed = [] } = await chrome.storage.local.get('wallet_dismissed');
+  let held = [];
+  if (owner) {
+    const bal = await F.walletBalances(owner);
+    const mints = [...bal.keys()], px = await F.mintPrices(mints);
+    held = mints.filter(m => (px[m] || 0) * bal.get(m) >= WALLET_MIN_USD);
+  }
+  const all = await chrome.storage.local.get(null), set = {}, rm = [];
+  for (const k of Object.keys(all)) if (k.startsWith('hold_') && all[k]?.auto && !held.includes(k.slice(5))) rm.push(k, 'peak_' + k.slice(5));
+  for (const m of held) if (!all['hold_' + m] && !wallet_dismissed.includes(m)) set['hold_' + m] = { entryMc: null, text: '', since: Date.now(), auto: true };
+  set.wallet_held = { at: Date.now(), list: held };
+  set.wallet_dismissed = wallet_dismissed.filter(m => held.includes(m));
+  if (rm.length) await chrome.storage.local.remove(rm);
+  await chrome.storage.local.set(set);
+  await syncAlarm();
+}
+
+// Every held coin, not only the one on screen. The keys come from storage, so a coin stays checked after you change tabs.
+async function heldKeys() {
+  const all = await chrome.storage.local.get(null);
+  return Object.keys(all).filter(k => k.startsWith('hold_') && all[k]).map(k => k.slice(5));
+}
 async function checkHeld() {
   await ensureCfg(); await getState();
-  if (!S.mint || S.paused || !(await holdOf(S.mint))) return;
-  await refresh().catch(() => {});
+  every('wallet', 60000, syncWallet);
+  const keys = await heldKeys();
+  for (const k of Object.keys(heldMem)) if (!keys.includes(k)) delete heldMem[k];
+  for (const key of keys) {
+    if (key === S.mint && !S.paused) { if (!ports.size) await refresh().catch(() => {}); continue; }   // on screen: the panel's own loop checks it while open
+    await checkOffScreen(key).catch(() => {});
+  }
   await saveLearn();   // the panel may be closed, so the learner is saved here too
 }
-function notifyExit(d, reasons) {
-  if (ports.size) return;
+// A held coin that is not on screen (another coin, or an unsupported page): DexScreener price only, so only price-based exits.
+// Its SELL is notified once. The panel's state is left alone.
+async function checkOffScreen(key) {
+  const hold = await holdOf(key);
+  if (!hold) return;
+  const { best } = await F.discover(key).catch(() => ({}));
+  if (!best) return;
+  const d = F.parse(best), now = Date.now(), mem = (heldMem[key] ??= {});
+  const base = { hard: false, score: 0, why: [], flow: { haveFlow: false }, ind: {} };
+  const prevPeak = await peakOf(key), h = holdEval(base, d, hold, prevPeak, cfg, now, mem);
+  if (h.hold.peak > prevPeak) { peakCache[key] = h.hold.peak; chrome.storage.local.set({ ['peak_' + key]: h.hold.peak }).catch(() => {}); }
+  if (h.signal === 'SELL') { if (!mem.notified) { mem.notified = true; notifyExit(d, h.reasons.map(txt => ({ txt })), false); } }
+  else mem.notified = false;
+}
+function notifyExit(d, reasons, onScreen = true) {
+  if (onScreen && ports.size) return;   // the panel is open on this coin and shows the exit itself
   try {
     Promise.resolve(chrome.notifications.create('exit-' + Date.now(), { type: 'basic', iconUrl: 'icons/icon128.png', title: 'SELL ' + d.symbol,
       message: reasons.slice(0, 2).map(r => r.txt).join(' ') || 'Exit signal while holding' })).catch(() => {});
@@ -252,6 +302,7 @@ async function tick() {
   await loadLearn();
   every('save', LEARN.flushMs, saveLearn);          // background tasks: never block the price loop below
   every('fit', LEARN.refitMs, refitLearn);
+  every('wallet', 60000, syncWallet);
   every('newpairs', 60000, watchNewPairs);            // the pair watcher: one GeckoTerminal call a minute
   const s = await getState();
   if (s.mint && !s.paused) await refresh().catch(() => {});
@@ -282,7 +333,7 @@ chrome.tabs.onActivated.addListener(({ tabId }) => checkTab(tabId));
 chrome.tabs.onUpdated.addListener((id, info, tab) => { if (tab.active && ports.size && (info.url || info.status === 'complete')) checkTab(id); });
 chrome.storage.onChanged.addListener((c, area) => {
   if (area !== 'local') return;
-  if (c.cfg) { cfg = loadCfg(c.cfg.newValue); cfgLoaded = true; tick(); }
+  if (c.cfg) { cfg = loadCfg(c.cfg.newValue); cfgLoaded = true; tick(); syncWallet().catch(() => {}); }
   for (const k in c) {
     if (k.startsWith('hold_')) holdCache[k.slice(5)] = c[k].newValue || null;
     else if (k.startsWith('peak_')) peakCache[k.slice(5)] = c[k].newValue || 0;
@@ -301,5 +352,5 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   else if (m.type === 'GET_STATE') { getState().then(reply); return true; }
   else if (m.type === 'REFRESH_NOW') { if (T) T.due = {}; tick(); }
 });
-chrome.alarms.onAlarm.addListener(a => { if (a.name === 'hold' && !ports.size) checkHeld(); });
+chrome.alarms.onAlarm.addListener(a => { if (a.name === 'hold') checkHeld(); });
 syncAlarm();   // a hold saved before this update, or after a worker restart, still gets its background check

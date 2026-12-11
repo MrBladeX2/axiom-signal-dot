@@ -109,5 +109,13 @@ def gating():
     print("GATING OK")
 
 
+def auc_ties():
+    """Tied scores get average ranks in both languages: the same numbers as learn.test.mjs checks."""
+    assert T.auc(np.full(4, 0.5), np.array([0, 0, 1, 1])) == 0.5
+    assert abs(T.auc(np.array([0.1, 0.4, 0.4, 0.8]), np.array([0, 0, 1, 1])) - 0.875) < 1e-12
+    assert abs(T.auc(np.array([0.1, 0.4, 0.4, 0.8]), np.array([0, 1, 0, 1])) - 0.875) < 1e-12
+    print("AUC TIES OK: tied scores give the same AUC in Python and JavaScript")
+
+
 if __name__ == "__main__":
-    parity(); labels(); gating()
+    parity(); labels(); gating(); auc_ties()

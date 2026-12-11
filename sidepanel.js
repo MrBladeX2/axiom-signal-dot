@@ -1,6 +1,6 @@
 // Axiom Signal Dot v2 - side panel (the display). Renders whatever state the background worker sends.
 import { loadCfg, usd, mcFmt } from './engine.js';
-import { OPEN, SITES } from './sites.js';
+import { OPEN, SITES, B58 } from './sites.js';
 import { FEATS, LEARN } from './learn.js';
 
 const $ = id => document.getElementById(id);
@@ -206,7 +206,7 @@ function alertOn(s) {
 // Holding mode: the button and buy market cap box tell the worker you own this coin, so it gives exit advice.
 const parseMc = t => { const m = String(t).toLowerCase().replace(/[$,\s]/g, '').match(/^(\d*\.?\d+)([kmb])?$/); return m ? +m[1] * ({ k: 1e3, m: 1e6, b: 1e9 }[m[2]] || 1) : null; };
 let held = null, heldMint;
-function paintHold() { $('hold').classList.toggle('on', !!held); $('hold').setAttribute('aria-pressed', String(!!held)); $('hold').disabled = !state.mint; }
+function paintHold() { $('hold').classList.toggle('on', !!held); $('hold').setAttribute('aria-pressed', String(!!held)); $('hold').disabled = !state.mint; $('hold').title = held?.auto ? 'Detected from your wallet. Press to turn off for this coin.' : 'Press when you own this coin'; }
 async function syncHold() {   // reload the saved hold record whenever the coin changes
   if (state.mint === heldMint) return;
   heldMint = state.mint; const k = 'hold_' + heldMint;
@@ -217,9 +217,24 @@ function saveHold() {
   const k = 'hold_' + state.mint;
   (held ? chrome.storage.local.set({ [k]: held }) : chrome.storage.local.remove([k, 'peak_' + state.mint])).then(() => chrome.runtime.sendMessage({ type: 'REFRESH_NOW' }));
 }
+async function reloadHeld() {   // the worker added or removed a wallet holding for this coin: follow it, without touching the typed market cap
+  const k = 'hold_' + state.mint; held = state.mint ? (await chrome.storage.local.get(k))[k] || null : null; paintHold();
+}
+// Turning off a wallet-detected holding by hand: remember it, so the wallet check does not put it back while the wallet still holds the coin.
+async function dismissWallet(mint) {
+  const { wallet_dismissed = [] } = await chrome.storage.local.get('wallet_dismissed');
+  await chrome.storage.local.set({ wallet_dismissed: [...new Set([...wallet_dismissed, mint])] });
+}
+// Wallet check status, under the wallet field. background.js writes wallet_held once a minute.
+function renderWallet(v) {
+  const n = $('walletNote'), w = cfg.wallet; n.hidden = !w; if (!w) return;
+  n.textContent = v ? `Found ${v.list.length} holding${v.list.length === 1 ? '' : 's'} worth $5 or more, checked ${new Date(v.at).toLocaleTimeString()}. Holdings turn Holding on by themselves.` : 'Checking your wallet...';
+}
 $('hold').onclick = () => {
   if (!state.mint) return;
+  const wasAuto = !!held?.auto;
   held = held ? null : { entryMc: parseMc($('buyMc').value), text: $('buyMc').value, since: Date.now() };
+  if (wasAuto && !held) dismissWallet(state.mint);
   paintHold(); saveHold();
 };
 $('buyMc').onchange = () => {
@@ -237,19 +252,26 @@ chrome.runtime.onMessage.addListener(m => { if (m.type === 'SIGNAL_UPDATE') { st
 $('refresh').onclick = () => chrome.runtime.sendMessage({ type: 'REFRESH_NOW' });
 
 // Settings
-const FIELDS = ['minLiq', 'interval', 'need', 'stop', 'trail', 'posUsd', 'flowEvery', 'timeStop', 'rugKey', 'confirm', 'openOn'];
+const FIELDS = ['minLiq', 'interval', 'need', 'stop', 'trail', 'posUsd', 'flowEvery', 'timeStop', 'rugKey', 'confirm', 'openOn', 'wallet'];
 function fillCfg(c) { for (const k of FIELDS) $(k).value = c[k]; $('riskMode').value = c.risk; $('sound').checked = !!c.sound; $('buyMore').checked = !!c.buyMore; }
-chrome.storage.local.get('cfg').then(({ cfg: saved }) => { cfg = loadCfg(saved); fillCfg(cfg); });
+chrome.storage.local.get(['cfg', 'wallet_held']).then(({ cfg: saved, wallet_held }) => { cfg = loadCfg(saved); fillCfg(cfg); renderWallet(wallet_held); });
 function saveCfg() {
+  const w = $('wallet').value.trim(), okW = !w || B58.test(w);   // an invalid address keeps the last valid one
+  $('wallet').classList.toggle('bad', !okW);
   cfg = { v: 5, minLiq: +$('minLiq').value || 0, interval: +$('interval').value, need: +$('need').value, stop: +$('stop').value || 30, trail: +$('trail').value || 20,
-    risk: $('riskMode').value, posUsd: +$('posUsd').value || 100, flowEvery: +$('flowEvery').value || 3, timeStop: +$('timeStop').value || 10, rugKey: $('rugKey').value.trim(), sound: $('sound').checked, confirm: +$('confirm').value, buyMore: $('buyMore').checked, openOn: $('openOn').value };
+    risk: $('riskMode').value, posUsd: +$('posUsd').value || 100, flowEvery: +$('flowEvery').value || 3, timeStop: +$('timeStop').value || 10, rugKey: $('rugKey').value.trim(), sound: $('sound').checked, confirm: +$('confirm').value, buyMore: $('buyMore').checked, openOn: $('openOn').value, wallet: okW ? w : cfg.wallet || '' };
   chrome.storage.local.set({ cfg });
 }
 [...FIELDS, 'riskMode', 'sound', 'buyMore'].forEach(id => ($(id).onchange = saveCfg));
 document.addEventListener('click', () => { try { audio ??= new AudioContext(); audio.resume?.(); } catch (e) {} }, { once: true });
 
 chrome.storage.local.get('learn_view').then(({ learn_view }) => showLearn(learn_view));
-chrome.storage.onChanged.addListener((c, area) => { if (area === 'local' && c.learn_view) showLearn(c.learn_view.newValue); if (area === 'local' && c.new_pairs) renderNewPairs(c.new_pairs.newValue); });
+chrome.storage.onChanged.addListener((c, area) => {
+  if (area === 'local' && c.learn_view) showLearn(c.learn_view.newValue);
+  if (area === 'local' && c.new_pairs) renderNewPairs(c.new_pairs.newValue);
+  if (area === 'local' && state.mint && ('hold_' + state.mint) in c) reloadHeld();
+  if (area === 'local' && c.wallet_held) renderWallet(c.wallet_held.newValue);
+});
 chrome.storage.local.get('new_pairs').then(({ new_pairs }) => renderNewPairs(new_pairs));
 $('export').onclick = async () => {
   const b = $('export'), { learn_samples = [] } = await chrome.storage.local.get('learn_samples');

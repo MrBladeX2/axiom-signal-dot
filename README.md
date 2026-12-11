@@ -1,13 +1,28 @@
-# Axiom Signal Dot v2.6
+# Axiom Signal Dot v2.8
 
 A persistent side-panel dot for the coin you are viewing on **Axiom, GMGN, Terminal (Padre), Photon, BullX or DexScreener**: green BUY, amber WAIT, and (only when you press Holding) HOLD / WATCH / SELL / BUY MORE.
-It reads public market data only. No API key needed, no login, no wallet, no trades, and it never reads or touches any paper-trading extension (Simora included).
+It reads public market data only. No API key needed, no login, no wallet connection (an optional public address is read for balances only), no trades, and it never reads or touches any paper-trading extension (Simora included).
 
 ## Install or upgrade
 1. Replace the old folder's files with this folder (or load this one fresh). Chrome will ask you to approve the added sites (GMGN, Terminal, Photon, BullX, DexScreener); click Enable.
 2. `chrome://extensions` > **Developer mode** > **Load unpacked** (or the reload arrow if upgrading). Chrome 116 or newer.
 3. Open a coin on Axiom, click the toolbar icon. Your old settings carry over; new ones start at sensible defaults.
 4. **To move it to a PC:** open the panel and tap **Make a zip**. The page it opens reads these files and downloads `axiom-signal-dot.zip`; send that file to your PC, unzip it, and load the folder with **Load unpacked**. If your browser cannot save the zip there, the same page offers a single HTML file to open on the PC instead.
+
+## New in 2.8: wallet check, holding alerts for every coin, notification icon
+
+- **Wallet check (optional): no need to tell the bot what you hold.** Paste your wallet's **public** address in Settings. Once a minute the worker asks the public Solana RPC (`api.mainnet-beta.solana.com`) for that address's token balances, prices them with DexScreener, and treats any coin worth $5 or more as held. Holding turns on by itself, so exit alerts work without pressing it. Chrome asks you to approve `api.mainnet-beta.solana.com` once after you update.
+  - **Public address only.** Never paste a seed phrase or a private key. The extension cannot use them and never asks for them.
+  - **Reads balances, nothing else.** No signing, no trades, no keys. Only tokens with a DexScreener pool are priced. Classic SPL and Token-2022 tokens are both read.
+  - **Turning one off.** Press Holding on a coin your wallet holds and it stays off for that coin until the wallet no longer holds it. When the balance is gone, the automatic holding is removed.
+  - **Detection is up to a minute late.** A buy or sale shows within about a minute.
+  - **Entry is still needed for P/L.** A detected holding shows "Add your buy market cap" until you type the market cap you bought at.
+  - **Paper trading is not covered.** Paper positions are not on-chain, so there is no balance to read. Use the Holding button for paper demos. There is no reader for other extensions' paper positions.
+  - **Privacy.** The public RPC sees the address and your IP. DexScreener is sent only token addresses.
+  - **Not verified live.** I could not call the public RPC from here. Public RPC endpoints sometimes refuse browser or extension origins; if the wallet line says "Checking your wallet..." for long, that is the likely cause.
+- **Holding alerts for every held coin.** The alarm checks each held coin from storage, so changing tabs no longer stops the checks. A coin that is not on screen gets a DexScreener price check (stop loss, break-even, trailing stop, a stop blown through by 50%). It cannot see liquidity pulls or order flow, so those are judged only while the coin is on screen. Each SELL is notified once.
+- **Notification icon.** `icons/icon128.png` is generated, not stored: `tools/make_icon.py` in `zip.yml`, and the Make a zip page in the browser. Both check the size before packing. A plain clone has no icon until you run `python3 tools/make_icon.py icons/icon128.png`.
+- **Learner gate.** Tied scores now get average ranks in both `learn.js` and `train.py`. The noise test is unchanged; its log line shows the sample counts and the volatility and return AUCs for the down label.
 
 ## New in 2.6: pairs open on your site, slower SELLs
 
@@ -27,7 +42,7 @@ It reads public market data only. No API key needed, no login, no wallet, no tra
 - **Pump explanations, not predictions.** Each pump run gets one event, described by the 14 features on the candle before it: how far above (or below) the normal level they are, and how many pumps fall in the top (or bottom) fifth against 20% normal. Shown only with 30 pumps pooled; before that the card counts them.
 - **The model group only.** The learner still moves only the `model` group (+/-12), never the BUY threshold. The per-coin model is gone: it could only ever see one coin's chart.
 - **Journal BUY results are net of cost**: 2% round trip plus 2x the price-impact estimate for your position size.
-- **Holding alerts with the panel closed.** While a coin is held, a `chrome.alarms` check runs every 30 s (Chrome 120+; on older versions Chrome stretches it to a minute) and notifies a SELL. Hard exits can be about 30 s late in the background, and a soft SELL needs two checks. This needs the `alarms` and `notifications` permissions (already in the manifest) and a 128 px icon at `icons/icon128.png` for the notification itself; without that file the extension still loads and the notification simply has no icon.
+- **Holding alerts with the panel closed.** While a coin is held, a `chrome.alarms` check runs every 30 s (Chrome 120+; on older versions Chrome stretches it to a minute) and notifies a SELL. Every held coin is checked, even when another coin or an unsupported page is on screen: the coin on screen gets the full check, and the others get a DexScreener price check (stop loss, break-even, trailing stop, and a stop blown through by 50%). Each SELL is notified once. The price check cannot see liquidity pulls or order flow, so those are judged only while the coin is on screen. Hard exits can be about 30 s late in the background, and a soft SELL needs two checks. The notification icon is `icons/icon128.png`. The zip from `zip.yml` and the Make a zip page both include it. A plain clone loaded with Load unpacked has no icon until you run `python3 tools/make_icon.py icons/icon128.png`; without it the notification simply has no icon.
 
 ## New in 2.1: fixes for SELL-then-pump, BUY MORE, more sites
 **Why SELL could fire right before a pump.** Three things in 2.0 could sell the bottom of a shakeout: one-tick spikes triggered exits at once, the 60-second flow reading stayed negative for a minute after buyers had already stepped back in, and one big sell counted as a dump even when price barely moved. 2.1 changes that:
@@ -58,6 +73,7 @@ It reads public market data only. No API key needed, no login, no wallet, no tra
 | GeckoTerminal candles and holders | 1m candles (1000 on the first look at a coin, for the learner; 120 after), top-10 holder share if available | 30 s / 3 min | (same 30 / min) |
 | GeckoTerminal new pools | newest Solana pools for the pair watcher | every 60 s | (same 30 / min) |
 | RugCheck | token safety report | every 2 min | free tier, optional key in Settings |
+| Solana public RPC | token balances of your wallet, only if you set a public address | every 60 s | public RPC limits |
 
 The deepest pool is re-checked every 20 s and followed if another pool gets 1.5x the liquidity (for example after a migration).
 The three dots at the top of the panel show each feed's health (hover for latency). "Newest trade Ns old" shows how far behind the trade feed is.
@@ -77,7 +93,7 @@ BUY thresholds: Aggressive 25, Balanced 30, Cautious 55. When the score is high 
 When a setup is forming the panel shows a plan: entry, stop (2.5x the 1m ATR, kept between 8% and your stop setting), two targets, and the price impact of your size.
 
 ## Holding mode
-Press **Holding** when you own the coin and type the market cap you bought at (for example `45k`, `1.2m`).
+Press **Holding** when you own the coin and type the market cap you bought at (for example `45k`, `1.2m`). If you set a wallet (see Wallet check), coins it holds turn Holding on by themselves.
 - **SELL** (red). Instant: liquidity pulled or rugged, a 20% crash in 15 s, a whale sell of 3%+ of liquidity while price is falling, a stop blown through by 50%. After the confirmation time: stop loss, break-even stop after a +25% run, trailing stop, score of -30 or worse, sellers taking over after a +40% run, a big sell with no price damage.
 - **WATCH** (amber): confirming an exit, held back because buyers are absorbing, momentum fading, sellers leading the last minute, halfway to the trailing stop, a take-profit zone (2x, 3x, 5x, 10x, 20x), or no move after the dead-trade minutes in Settings.
 - **BUY MORE** (green with a ring): a SELL was followed by a pump with buyers behind it (see above). A rising three-tone sounds if sound is on.

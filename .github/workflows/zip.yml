@@ -9,11 +9,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Make the notification icon
+        run: python3 tools/make_icon.py icons/icon128.png
       - name: Pack the extension
         run: |
           mkdir axiom-signal-dot
           tar -c --exclude=.git --exclude=.github . | tar -x -C axiom-signal-dot
           zip -r axiom-signal-dot.zip axiom-signal-dot
+      - name: Check the icon is in the zip
+        run: python3 tools/make_icon.py --check axiom-signal-dot.zip
       - uses: actions/upload-artifact@v4
         with:
           name: axiom-signal-dot

@@ -71,6 +71,10 @@
         <select id="openOn"><option value="axiom">Axiom</option><option value="gmgn">GMGN</option><option value="terminal">Terminal</option><option value="photon">Photon</option><option value="bullx">BullX</option><option value="dexscreener">DexScreener</option></select>
       </label>
       <label>Say BUY MORE after a SELL that gets reversed <input id="buyMore" type="checkbox"></label>
+      <label>Your wallet, public address only (optional)
+        <input id="wallet" autocomplete="off" placeholder="Solana address. Never a seed phrase or private key">
+      </label>
+      <p id="walletNote" class="mute" hidden></p>
       <label>Token safety (RugCheck)
         <select id="riskMode"><option value="penalize">Lower the score</option><option value="warn">Show only</option><option value="off">Off</option></select>
       </label>

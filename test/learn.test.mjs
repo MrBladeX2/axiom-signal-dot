@@ -88,11 +88,19 @@ await test('AUC: perfect ranking is 1, reversed is 0, a known mixed case is 0.75
   assert.equal(auc([0.9, 0.8, 0.2, 0.1], [0, 0, 1, 1]), 0);
   assert.ok(Math.abs(auc([0.1, 0.4, 0.35, 0.8], [0, 0, 1, 1]) - 0.75) < 1e-12);
 });
+await test('AUC with tied scores: average ranks, so equal scores give 0.5 whatever their order (regression)', () => {
+  assert.equal(auc([0.5, 0.5, 0.5, 0.5], [0, 0, 1, 1]), 0.5);
+  assert.equal(auc([0.5, 0.5, 0.5, 0.5], [1, 1, 0, 0]), 0.5, 'the order of equal scores must not matter');
+  assert.ok(Math.abs(auc([0.1, 0.4, 0.4, 0.8], [0, 0, 1, 1]) - 0.875) < 1e-12, 'a tied pair counts half');
+  assert.ok(Math.abs(auc([0.1, 0.4, 0.4, 0.8], [0, 1, 0, 1]) - 0.875) < 1e-12, 'where a tied pair sits must not change the AUC');
+});
 await test('noise fails the gate: neither side is counted', async () => {
   const r = rng(21), samples = [];
   for (let k = 0; k < 20; k++) samples.push(...labelCoin('N' + k, walk(r, 400, 0.04)).samples);
   const res = await fitGate(samples);
   assert.ok(res.ready, res.why);
+  console.log(`     noise: ${samples.length} samples, nTrain ${res.stats.nTrain}, nTest ${res.stats.nTest}, down base ${res.stats.testBaseDown.toFixed(3)}, down top-10% ${res.stats.topDown.toFixed(3)} (${res.stats.nTopDown} picks), AUC up ${res.stats.aucUp.toFixed(3)} down ${res.stats.aucDown.toFixed(3)}`);
+  console.log(`     noise: AUC of trailing volatility alone (vol15) for the down label ${auc(samples.map(s => s.f[4]), samples.map(s => s.d)).toFixed(3)}; of the 15-minute return (r15) ${auc(samples.map(s => s.f[3]), samples.map(s => s.d)).toFixed(3)}`);
   assert.equal(res.stats.useUp, false, 'AUC up ' + res.stats.aucUp);
   assert.equal(res.stats.useDown, false, 'AUC down ' + res.stats.aucDown);
 });

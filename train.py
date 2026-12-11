@@ -93,8 +93,12 @@ def fit(X, y, l2=1e-2, it=500, lr=0.5):
 
 
 def auc(p, y):
-    r = np.empty(len(p)); r[np.argsort(p, kind="stable")] = np.arange(1, len(p) + 1)
-    n1 = y.sum(); n0 = len(y) - n1
+    """Rank AUC with average ranks for tied scores, as auc() in learn.js. nan if one class is missing."""
+    p = np.asarray(p, dtype=float); y = np.asarray(y).astype(int)
+    order = np.argsort(p, kind="stable"); sp = p[order]
+    _, start, counts = np.unique(sp, return_index=True, return_counts=True)
+    r = np.empty(len(p)); r[order] = np.repeat(start + (counts + 1) / 2.0, counts)
+    n1 = int(y.sum()); n0 = len(y) - n1
     return float((r[y == 1].sum() - n1 * (n1 + 1) / 2) / (n1 * n0)) if n1 and n0 else float("nan")
 
 

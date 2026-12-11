@@ -22,3 +22,4 @@ jobs:
           python-version: "3.12"
       - run: pip install numpy
       - run: python test/parity.py
+      - run: python3 tools/make_icon.py --selftest
