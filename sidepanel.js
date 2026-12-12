@@ -28,8 +28,11 @@ function render() {
   else if (s.status === 'nodata') sub = 'No market data for this address';
   else if (s.signal) {
     cls = colors[s.signal]; label = s.signal;
+    const context = s.signal === 'SELL' ? 'Bearish exit/avoid signal. ' : s.signal === 'WATCH' ? (s.score < 0 ? 'Bearish setup forming. ' : 'Bullish setup forming. ') : '';
+    const bearish = s.score < 0, agreeing = bearish ? (s.agree?.sell ?? s.agree?.neg) : s.agree?.pos;
+    const groupCount = bearish ? 3 : 4;
     sub = s.hold ? (s.hold.pnl != null ? `P/L ${pct(s.hold.pnl)} (${s.hold.mult.toFixed(2)}x). Score ${s.score > 0 ? '+' : ''}${s.score}.` : 'Holding. Add your buy market cap for P/L.')
-      : `Score ${s.score > 0 ? '+' : ''}${s.score}. ${s.agree?.pos ?? 0} of 4 factor groups agree.${s.dq && s.dq !== 'full' ? ` Data: ${s.dq}.` : ''}`;
+      : `${context}Score ${s.score > 0 ? '+' : ''}${s.score}. ${agreeing ?? 0} of ${groupCount} factor groups agree.${s.dq && s.dq !== 'full' ? ` Data: ${s.dq}.` : ''}`;
   }
   $('dot').className = cls + (label === 'BUY MORE' ? ' add' : '') + (s.status === 'stale' || s.status === 'ratelimited' ? ' stale' : '');
   $('label').textContent = label; $('sub').textContent = sub;
@@ -62,7 +65,10 @@ function gauge(s) {
   const has = s.status !== 'nocoin' && s.signal && s.score != null; $('gauge').hidden = !has; if (!has) return;
   const sc = Math.max(-100, Math.min(100, s.score)), f = $('gfill');
   f.style.left = (sc >= 0 ? 50 : 50 + sc / 2) + '%'; f.style.width = Math.abs(sc) / 2 + '%'; f.className = sc >= 0 ? 'pos' : 'neg';
-  $('gthr').style.left = 50 + (s.thr || 40) / 2 + '%'; $('gsell').style.left = 50 - 30 / 2 + '%'; $('gsell').hidden = !s.hold;
+  $('gthr').style.left = 50 + (s.thr || 40) / 2 + '%';
+  $('gsell').style.left = 50 - (s.hold ? 30 : (s.thr || 40)) / 2 + '%';
+  $('gsell').title = s.hold ? 'Score that triggers SELL while holding' : 'Score threshold for a bearish SELL signal';
+  $('gsell').hidden = false;
   $('gscore').textContent = (sc > 0 ? '+' : '') + sc;
 }
 function renderWhy(s) {
@@ -200,7 +206,7 @@ function alertOn(s) {
   const key = s.status === 'ok' && s.signal ? s.signal + (s.hold ? ':h' : '') : null, prev = lastKey;
   if (key === lastKey) return; lastKey = key;
   if (!prev || !cfg.sound) return;
-  if (key === 'BUY') beep([660, 880]); else if (key === 'BUY MORE:h') beep([660, 880, 1100]); else if (key === 'SELL:h') beep([880, 520, 880]);
+  if (key === 'BUY') beep([660, 880]); else if (key === 'BUY MORE:h') beep([660, 880, 1100]); else if (key === 'SELL' || key === 'SELL:h') beep([880, 520, 880]);
 }
 
 // Holding mode: the button and buy market cap box tell the worker you own this coin, so it gives exit advice.

@@ -88,7 +88,7 @@ await sleep(3800);
 
 await test('coin read from the GMGN address bar, data flows end to end', () => {
   const s = last(); assert.ok(s, 'no state was sent'); assert.equal(s.status, 'ok'); assert.equal(s.mint, MINT);
-  assert.equal(s.data.symbol, 'SIM'); assert.ok(['BUY', 'WAIT'].includes(s.signal)); assert.equal(typeof s.score, 'number');
+  assert.equal(s.data.symbol, 'SIM'); assert.ok(['BUY', 'SELL', 'WAIT', 'WATCH'].includes(s.signal)); assert.equal(typeof s.score, 'number');
   assert.ok(s.chart && s.chart.p.length >= 3); assert.ok(s.health.dex.okAt > 0 && s.health.gt.okAt > 0 && s.health.rug.okAt > 0);
 });
 await test('every source was used, slow ones on their own clocks (not once a second)', () => {

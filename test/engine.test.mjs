@@ -1,6 +1,6 @@
 // Run: node test/engine.test.mjs
 // Synthetic markets only. These tests check that the engine is wired correctly and behaves sensibly
-// (BUY on a clean trend, quiet on noise, never SELL when not holding, exits when it should).
+// (BUY on a clean trend, bearish SELL and early WATCH setups, quiet on noise, exits when it should).
 // They say nothing about real-world profitability: use the in-panel journal for that.
 import assert from 'node:assert/strict';
 import { loadCfg, evaluate, holdEval, settleBuy, trackAfter, flow, bars, mergeTrades, riskPts, jAdd, jDue, jResolve, jStats, modelPredict, ema, rsi, atr, dense, priceAt } from '../engine.js';
@@ -109,25 +109,34 @@ test('uptrend BUYs on most seeds, noise rarely does (calibration check on synthe
   const up = rate(UP), chop = rate({});
   assert.ok(up >= 0.7, `uptrend BUY rate ${up}`); assert.ok(chop <= 0.1, `chop BUY rate ${chop}`);
 });
-test('evaluate() never returns SELL, even in a dump (SELL only exists while holding)', () => {
+test('confirmed bearish flow and trend produce a SELL signal even when not holding', () => {
   const { res } = run({ pre: { drift: 0.0003, pb: 0.55 }, tail: { drift: -0.0012, pb: 0.2 }, tailSecs: 300 });
-  assert.notEqual(res.signal, 'SELL'); assert.equal(res.signal, 'WAIT'); assert.ok(res.score <= -30, 'score ' + res.score);
+  assert.equal(res.signal, 'SELL', `score ${res.score}: ` + res.why.map(w => `${w.pts} ${w.txt}`).join(' | '));
+  assert.ok(res.score <= -30, 'score ' + res.score); assert.ok(res.agree.sell >= 2);
+});
+test('bearish setup without immediate sell pressure is WATCH, not a premature SELL', () => {
+  const m = market({ pre: { drift: 0.0003, pb: 0.55 }, tail: { drift: -0.0012, pb: 0.2 }, tailSecs: 300 });
+  let n = 0;
+  for (const t of m.tape.trades) if (t.t > NOW - 15000) { t.s = n++ % 2 ? 'b' : 's'; t.usd = 100; }
+  const res = evaluate(m.tape, m.d, cfg, NOW);
+  assert.equal(res.signal, 'WATCH', `score ${res.score}, 15s imbalance ${res.flow.f15.imb}`);
+  assert.match(res.gate, /Bearish/);
 });
 test('dump while holding: SELL', () => {
   const m = run({ pre: { drift: 0.0003, pb: 0.55 }, tail: { drift: -0.0012, pb: 0.2 }, tailSecs: 300 });
   const h = holdEval(m.res, m.d, { entryMc: m.d.mc * 1.1, since: NOW - 8 * 60000 }, m.d.mc * 1.5, cfg0, NOW);
   assert.equal(h.signal, 'SELL'); assert.ok(h.reasons.length >= 2);
 });
-test('liquidity pulled: hard WAIT, and SELL when holding', () => {
+test('liquidity pulled: immediate SELL alert, including when not holding', () => {
   const m = market(UP); m.d.liq = 18000; m.tape.liqs = [[NOW - 300000, 40000], [NOW - 60000, 40000]];
   const res = evaluate(m.tape, m.d, cfg, NOW);
-  assert.equal(res.signal, 'WAIT'); assert.equal(res.score, -99); assert.ok(res.hard); assert.match(res.why[0].txt, /Liquidity down/);
+  assert.equal(res.signal, 'SELL'); assert.equal(res.score, -99); assert.ok(res.hard); assert.match(res.why[0].txt, /Liquidity down/);
   assert.equal(holdEval(res, m.d, { entryMc: m.d.mc }, m.d.mc, cfg, NOW).signal, 'SELL');
 });
 test('rugged token is a hard stop; Danger rating lowers the score without blocking', () => {
   const m = market(UP); const base = evaluate(m.tape, m.d, cfg, NOW);
   m.tape.rug = { level: 'danger', rugged: true, risks: [] };
-  const r1 = evaluate(m.tape, m.d, cfg, NOW); assert.ok(r1.hard); assert.equal(r1.signal, 'WAIT');
+  const r1 = evaluate(m.tape, m.d, cfg, NOW); assert.ok(r1.hard); assert.equal(r1.signal, 'SELL');
   m.tape.rug = { level: 'danger', rugged: false, mintAuth: true, freezeAuth: true, risks: [] };
   const r2 = evaluate(m.tape, m.d, cfg, NOW); assert.ok(r2.score < base.score && !r2.hard);
   const r3 = evaluate(m.tape, m.d, { ...cfg, risk: 'warn' }, NOW); assert.equal(r3.score, base.score);
@@ -149,15 +158,18 @@ test('thin pool: your position size is penalised', () => {
 test('no trade feed: falls back to DexScreener counts, still works, data quality drops', () => {
   const m = market(UP); m.tape.trades = []; m.tape.tradesAt = 0;
   const res = evaluate(m.tape, m.d, cfg, NOW);
-  assert.ok(['BUY', 'WAIT'].includes(res.signal)); assert.notEqual(res.dq, 'full'); assert.ok(res.flow.haveFlow === false);
+  assert.ok(['BUY', 'SELL', 'WAIT', 'WATCH'].includes(res.signal)); assert.notEqual(res.dq, 'full'); assert.ok(res.flow.haveFlow === false);
 });
 test('empty tape and missing price do not throw', () => {
   const res = evaluate({ trades: [], ticks: [], candles: [], liqs: [] }, { price: 1e-4, liq: 9000, mc: 1e5, vol5: 0, vol1h: 0, buys: 0, sells: 0, ch5: null, ch1h: null, created: 0 }, cfg, NOW);
   assert.equal(res.signal, 'WAIT'); assert.equal(evaluate({}, { price: 0, liq: 0 }, cfg, NOW).signal, 'WAIT');
 });
-test('stale price feed blocks BUY', () => {
-  const m = market(UP); m.tape.okAt = NOW - 20000;
-  assert.notEqual(evaluate(m.tape, m.d, cfg, NOW).signal, 'BUY');
+test('stale price feed blocks directional signals', () => {
+  const up = market(UP); up.tape.okAt = NOW - 20000;
+  assert.notEqual(evaluate(up.tape, up.d, cfg, NOW).signal, 'BUY');
+  const down = market({ pre: { drift: 0.0003, pb: 0.55 }, tail: { drift: -0.0012, pb: 0.2 }, tailSecs: 300 });
+  down.tape.okAt = NOW - 20000;
+  assert.notEqual(evaluate(down.tape, down.d, cfg, NOW).signal, 'SELL');
 });
 
 // ---------- holding mode ----------

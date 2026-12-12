@@ -145,7 +145,7 @@ export function riskPts(rug, mode) {
 //   risk:  RugCheck flags (optional)
 //   model: trained chart forecast (only when it beat chance on coins it never saw)
 // BUY needs the score threshold AND at least two of flow/trend/vol/model positive AND no dump in progress.
-// evaluate() never returns SELL: SELL only exists in holdEval(), for a coin you marked as held.
+// A non-held SELL is a bearish exit/avoid alert, not a short-entry order; hard rug/liquidity events are immediate.
 export function evaluate(tape, d, cfg, now = Date.now()) {
   const G = { flow: 0, trend: 0, vol: 0, ctx: 0, risk: 0, model: 0 }, why = [];
   const LIM = { flow: [-40, 40], trend: [-35, 35], vol: [-10, 10], ctx: [-40, 10], risk: [-25, 0], model: [-12, 12] };
@@ -156,12 +156,12 @@ export function evaluate(tape, d, cfg, now = Date.now()) {
 
   const trades = tape.trades || [], liqs = tape.liqs || [];
   const liqHigh = Math.max(d.liq, ...liqs.map(x => x[1]));
-  if (liqHigh >= 1000 && d.liq <= liqHigh * 0.75) {   // liquidity pulled: the one hard stop in the engine
+  if (liqHigh >= 1000 && d.liq <= liqHigh * 0.75) {   // a hard exit alert, even without a marked holding
     why.unshift({ g: 'ctx', pts: -99, txt: `Liquidity down ${Math.round((1 - d.liq / liqHigh) * 100)}% from its recent high. Possible rug.` });
-    return out({ score: -99, hard: true });
+    return out({ signal: 'SELL', score: -99, hard: true });
   }
   const R = riskPts(tape.rug, cfg.risk);
-  if (R.rugged && cfg.risk !== 'off') { why.unshift({ g: 'risk', pts: -99, txt: R.items[0][1] }); return out({ score: -99, hard: true, risk: R }); }
+  if (R.rugged && cfg.risk !== 'off') { why.unshift({ g: 'risk', pts: -99, txt: R.items[0][1] }); return out({ signal: 'SELL', score: -99, hard: true, risk: R }); }
 
   // price series: real trades when there are enough of them, else the 1 s DexScreener polls
   let n90 = 0; for (let i = trades.length - 1; i >= 0 && trades[i].t >= now - 90000; i--) n90++;
@@ -247,14 +247,27 @@ export function evaluate(tape, d, cfg, now = Date.now()) {
   for (const g in G) G[g] = clamp(G[g], ...LIM[g]);
   const score = clamp(sum(Object.values(G)), -100, 100);
   const grp = ['flow', 'trend', 'vol', 'model'], pos = grp.filter(g => G[g] > 0).length, neg = grp.filter(g => G[g] < 0).length;
+  const sellAgree = ['flow', 'trend', 'vol'].filter(g => G[g] < 0).length;
   const fresh = !tape.okAt || now - tape.okAt < 6000;
   const selling = (f15.n >= 4 && f15.imb < -0.3) || (mom15 != null && mom15 <= -6);   // a 3% dip in 15 s is ordinary memecoin noise
+  const sellingNow = (f15.n >= 4 && f15.imb < -0.2) || (mom15 != null && mom15 <= -3);
   let signal = 'WAIT', gate = null;
   if (score >= thr) {
     if (pos < 2) gate = 'Score is high but only one factor group agrees';
     else if (selling) gate = 'Score is high but sellers are hitting it right now (last 15s)';
     else if (!fresh) gate = 'Score is high but the price feed is stale';
     else signal = 'BUY';
+  } else if (score <= -thr) {
+    if (sellAgree < 2) gate = 'Bearish score is strong but only one non-model factor group agrees';
+    else if (!fresh) gate = 'Bearish score is strong but the price feed is stale';
+    else if (sellingNow) signal = 'SELL';
+    else { signal = 'WATCH'; gate = 'Bearish setup is strong, but current selling is not confirmed'; }
+  }
+  const setupThr = Math.max(10, Math.ceil(thr * 0.6));
+  if (signal === 'WAIT' && fresh && score >= setupThr && pos >= 2 && !selling) {
+    signal = 'WATCH'; gate = `Bullish setup forming; score ${score} is below the BUY threshold ${thr}`;
+  } else if (signal === 'WAIT' && fresh && score <= -setupThr && sellAgree >= 2) {
+    signal = 'WATCH'; gate = `Bearish setup forming; score ${score} is above the SELL threshold -${thr}`;
   }
   const stopPct = clamp(2.5 * (atrPct ?? 3), 8, cfg.stop);
   const plan = d.mc ? { entryMc: d.mc, stopPct, stopMc: d.mc * (1 - stopPct / 100), tp1Pct: 1.5 * stopPct, tp1Mc: d.mc * (1 + 1.5 * stopPct / 100), tp2Pct: 3 * stopPct, tp2Mc: d.mc * (1 + 3 * stopPct / 100), impactPct } : null;
@@ -262,7 +275,7 @@ export function evaluate(tape, d, cfg, now = Date.now()) {
   const dq = haveFlow && macro ? 'full' : haveFlow || macro ? 'partial' : 'thin';
   const n = B5.slice(-90);
   return out({
-    signal, score, thr, gate, agree: { pos, neg }, dq, plan, risk: R,
+    signal, score, thr, gate, agree: { pos, neg, sell: sellAgree }, dq, plan, risk: R,
     ind: { atrPct, rsi1, mom15, mom60, mom300, sd5, src: useTr ? 'trades' : 'ticks', impactPct },
     flow: { f15, f30, f60, f300, haveFlow, cov, lag: trades.length ? (now - trades[trades.length - 1].t) / 1000 : null },
     chart: { p: n.map(b => b[4] * norm), f: emaSeries(c5, 6).slice(-90).map(v => v * norm), s: emaSeries(c5, 18).slice(-90).map(v => v * norm) }

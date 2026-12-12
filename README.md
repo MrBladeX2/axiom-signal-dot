@@ -1,6 +1,6 @@
-# Axiom Signal Dot v2.8
+# Axiom Signal Dot v2.8.5
 
-A persistent side-panel dot for the coin you are viewing on **Axiom, GMGN, Terminal (Padre), Photon, BullX or DexScreener**: green BUY, amber WAIT, and (only when you press Holding) HOLD / WATCH / SELL / BUY MORE.
+A persistent side-panel dot for the coin you are viewing on **Axiom, GMGN, Terminal (Padre), Photon, BullX or DexScreener**: green BUY, red bearish SELL, amber WAIT / early WATCH, and position-aware HOLD / SELL / BUY MORE.
 It reads public market data only. No API key needed, no login, no wallet connection (an optional public address is read for balances only), no trades, and it never reads or touches any paper-trading extension (Simora included).
 
 ## Install or upgrade
@@ -8,6 +8,12 @@ It reads public market data only. No API key needed, no login, no wallet connect
 2. `chrome://extensions` > **Developer mode** > **Load unpacked** (or the reload arrow if upgrading). Chrome 116 or newer.
 3. Open a coin on Axiom, click the toolbar icon. Your old settings carry over; new ones start at sensible defaults.
 4. **To move it to a PC:** open the panel and tap **Make a zip**. The page it opens reads these files and downloads `axiom-signal-dot.zip`; send that file to your PC, unzip it, and load the folder with **Load unpacked**. If your browser cannot save the zip there, the same page offers a single HTML file to open on the PC instead.
+
+## New in 2.8.5: bearish SELL and early WATCH signals
+
+- **Bearish SELL when not holding.** A confirmed bearish score needs at least two agreeing flow, trend or volume groups, fresh data, and current selling pressure. This is exit/avoid guidance, not a short-entry signal. Rug and major liquidity-pull alerts remain immediate.
+- **Early setups show WATCH.** Bullish or bearish setups below the full signal threshold are surfaced as WATCH, without changing the BUY threshold or treating them as confirmed signals.
+- **Signal journal and alerts.** Non-held SELLs are journaled and followed for 60 seconds; sound alerts now include bearish SELLs.
 
 ## New in 2.8: wallet check, holding alerts for every coin, notification icon
 
@@ -88,9 +94,9 @@ Six groups add points (each group is capped):
 - **risk** (down to -25): RugCheck flags. Settings: lower the score / show only / off. A rugged flag or a 25% liquidity drop is the only hard stop.
 - **model** (+/-12): the pooled learner (or `model.json`), only for a side that beat chance on data it never trained on.
 
-BUY thresholds: Aggressive 25, Balanced 30, Cautious 55. When the score is high but BUY is withheld, the panel says why
-(only one group agrees, sellers are hitting it in the last 15 s, or the price feed is stale).
-When a setup is forming the panel shows a plan: entry, stop (2.5x the 1m ATR, kept between 8% and your stop setting), two targets, and the price impact of your size.
+BUY thresholds: Aggressive 25, Balanced 30, Cautious 55. A BUY needs two positive signal groups, fresh data, and no sharp sell pressure. When the score is high but BUY is withheld, the panel says why.
+A strong bearish score can produce SELL when at least two non-model flow/trend/volume groups agree and current selling is confirmed; this means exit/avoid, not short. When token safety is enabled, a rug warning or major liquidity pull is an immediate SELL alert. WATCH surfaces early bullish or bearish setups below the full signal threshold; it is not a BUY/SELL confirmation. These rules do not guarantee profitable signals.
+When a bullish setup is forming the panel shows a plan: entry, stop (2.5x the 1m ATR, kept between 8% and your stop setting), two targets, and the price impact of your size.
 
 ## Holding mode
 Press **Holding** when you own the coin and type the market cap you bought at (for example `45k`, `1.2m`). If you set a wallet (see Wallet check), coins it holds turn Holding on by themselves.
@@ -98,7 +104,7 @@ Press **Holding** when you own the coin and type the market cap you bought at (f
 - **WATCH** (amber): confirming an exit, held back because buyers are absorbing, momentum fading, sellers leading the last minute, halfway to the trailing stop, a take-profit zone (2x, 3x, 5x, 10x, 20x), or no move after the dead-trade minutes in Settings.
 - **BUY MORE** (green with a ring): a SELL was followed by a pump with buyers behind it (see above). A rising three-tone sounds if sound is on.
 - The trailing stop is 3x the 1m ATR, never tighter than 8% and never looser than your Settings value. The panel shows the exact levels and your P/L after the estimated exit price impact.
-- The badge on the toolbar icon mirrors the signal (ADD for BUY MORE), and the panel can play a tone on BUY, BUY MORE or on SELL while holding (click once in the panel first: browsers block audio until then).
+- The badge on the toolbar icon mirrors the signal (ADD for BUY MORE), and the panel can play a tone on BUY, bearish SELL, BUY MORE or held SELL (click once in the panel first: browsers block audio until then).
 
 ## Is it any good? Read the journal
 Open the panel and let it run. After about 20 BUY signals the journal card shows how often price was higher 1, 5 and 15 minutes later and the average 5-minute move, and for SELL signals how often price fell further.
@@ -139,7 +145,7 @@ candle, exactly as in the learner above, and `python test/parity.py` checks that
 On price and volume alone most runs will switch **nothing** on. That is the correct result, not a bug: the extension then ignores the model. It cannot see rugs, bundled wallets or social hype. Retrain now and then, because meme coin behaviour drifts. It needs 16 minutes of chart on a coin.
 
 ## Tests
-- `node test/engine.test.mjs`: signal engine on synthetic markets (BUY on a clean trend, quiet on noise, never SELL when not holding, every exit rule, confirmation, absorption, BUY MORE, buy hysteresis).
+- `node test/engine.test.mjs`: signal engine on synthetic markets (BUY on a clean trend, bearish SELL and early WATCH setups, quiet on noise, every exit rule, confirmation, absorption, BUY MORE, buy hysteresis).
 - `node test/learn.test.mjs`: the learner on synthetic prices (stop-first labels, features that do not change when later candles are removed, labelling in two passes equals one pass, one pump event per run, noise failing the gate, a planted pattern passing it, mistakes, the rolling store, the per-side model choice).
 - `node test/sites.test.mjs`: which pages count as a coin on each site, and that wallet pages, other chains and look-alike domains do not.
 - `node test/background.sim.mjs`: the real service worker against a fake Chrome and fake APIs (detection on GMGN, Terminal and Axiom pages, polling clocks, holding, SELL confirmation, outages, coin switching, and a background refit that does not block the 1-second loop).

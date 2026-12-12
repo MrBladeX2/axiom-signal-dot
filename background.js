@@ -278,6 +278,7 @@ async function refresh() {
     if (S.mint !== mint) return;
     const prev = tape.sig; tape.sig = sig + (hold ? ':h' : '');
     if (!hold && sig === 'BUY' && prev !== 'BUY') logSignal('BUY', tape, d, base);
+    if (!hold && sig === 'SELL' && prev !== 'SELL') logSignal('SELL', tape, d, base).then(e => { if (e) tape.watchSell = e; });
     if (hold && sig === 'SELL' && prev !== 'SELL:h') { logSignal('SELL', tape, d, base).then(e => { if (e) tape.watchSell = e; }); notifyExit(d, reasons); }
     if (hold && sig === 'BUY MORE' && prev !== 'BUY MORE:h') logSignal('ADD', tape, d, base);
     if (tape.watchSell) { trackAfter(tape.watchSell, d.price, now); if (tape.watchSell.after.done) { jSave(); tape.watchSell = null; } }   // did price pump after the SELL?
