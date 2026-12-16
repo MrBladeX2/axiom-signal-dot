@@ -2,7 +2,7 @@
 // Learner checks on synthetic prices: labels, no look-ahead, pump events, the gate (noise must fail, a planted pattern must pass),
 // mistakes and the model choice. They show the rules work on made-up markets. They do not show the learner makes money.
 import assert from 'node:assert/strict';
-import { FEAT_TEXT, labelAt, labelCoin, snapshot, addRows, fitGate, auc, pickModel, pumpExplain, mistakeCard } from '../learn.js';
+import { LEARN, FEAT_TEXT, labelAt, labelCoin, snapshot, addRows, fitGate, auc, pickModel, pumpExplain, mistakeCard, quality, coinBlocks, evalWindows, gateSide, aucSe } from '../learn.js';
 import { dense } from '../engine.js';
 
 let fails = 0;
@@ -82,7 +82,66 @@ await test('the journal snapshot is the stored sample for the same candle', () =
   assert.deepEqual(snap.f, sample.f);
 });
 
-// ---------- gate ----------
+// A walk whose quiet minutes are real gaps (no trades), like a thin coin on GeckoTerminal.
+function gappy(r, n) {
+  const rows = walk(r, n, 0.04);
+  for (let i = 0; i < n; i++) if (r() < 0.25) rows[i][5] = 0;   // a quarter of the minutes have no trades
+  return rows;
+}
+await test('gap-aware sampling: a thin coin gives far fewer samples, and every sample window is real', () => {
+  const rows = gappy(rng(77), 400);
+  const gaps = rows.filter(r => !r[5]).length;
+  const r = labelCoin('G', rows), full = labelCoin('G', rows.map(x => [x[0], x[1], x[2], x[3], x[4], 100]));
+  assert.ok(gaps > 80, 'the test needs gaps, got ' + gaps);
+  assert.ok(r.samples.length < 0.6 * full.samples.length, `thin ${r.samples.length} vs full ${full.samples.length}`);
+  assert.ok(r.skipped > 0, 'no candle was skipped for its gaps');
+  for (const s of r.samples) assert.ok(s.a > 0 && Number.isFinite(s.a), 'a sample with no measured activity: ' + JSON.stringify(s));
+});
+await test('quality: flat, gap-crossed and dead windows are rejected with a reason', () => {
+  const rows = walk(rng(5), 120, 0.04), D = dense(rows), real = D.map(x => x[5] > 0);
+  const i = 60;
+  assert.equal(quality(D, real, i, 10).ok, true);
+  const flat = D.map((x, k) => (k === i ? [x[0], x[4], x[4], x[4], x[4], 0] : x));
+  const q1 = quality(flat, flat.map(x => x[5] > 0), i, 10); assert.equal(q1.ok, false); assert.match(q1.why, /no trades/);
+  const dead = D.map((x, k) => (k > i && k <= i + 10 ? [x[0], x[4], x[4], x[4], x[4], 0] : x));
+  const q2 = quality(dead, dead.map(x => x[5] > 0), i, 10); assert.equal(q2.ok, false); assert.match(q2.why, /next 10 minutes/);
+  const empty = D.map(x => [x[0], x[1], x[2], x[3], x[4], 0]);
+  assert.equal(quality(empty, empty.map(() => false), i, 10).ok, false);
+});
+await test('whole coins are held out: a coin in the test block is in no training block, and its windows stay inside it', () => {
+  const mints = Array.from({ length: 40 }, (_, i) => 'coin' + i), blk = coinBlocks(mints, 3);
+  const blocks = new Set(blk.values());
+  assert.equal(blocks.size, 3, 'three blocks expected');
+  for (let b = 0; b < 3; b++) { const tr = mints.filter(m => blk.get(m) !== b), te = mints.filter(m => blk.get(m) === b); assert.ok(te.length > 0 && tr.length > 0); assert.ok(!te.some(m => tr.includes(m))); }
+});
+await test('walk-forward split: no coin on both sides, and every training candle ends a full label gap before the test period', () => {
+  // A regression test for a real defect: the first version computed each block's bounds from its own samples, so the
+  // "inside the block" guard was always true and dropped nothing. This checks the actual properties of the split.
+  const mints = Array.from({ length: 30 }, (_, i) => 'c' + i), blk = coinBlocks(mints, 3), gap = 600;
+  const S = [];
+  for (let k = 0; k < mints.length; k++) for (let i = 0; i < 200; i++) S.push({ m: mints[k], t: T0 + (k * 7 + i) * 60 });
+  S.sort((a, b) => a.t - b.t);
+  const wins = evalWindows(S, blk, gap);
+  assert.ok(wins.length >= 2, 'windows ' + wins.length);
+  for (const w of wins) {
+    assert.ok(w.test.length > 0 && w.train.length > 0);
+    assert.ok(![...w.testCoins].some(m => w.trainCoins.has(m)), 'a coin appears on both sides');
+    assert.ok(w.trainMaxT + gap <= w.testStart, `a training candle at ${w.trainMaxT} is within the label gap of the test period at ${w.testStart}`);
+    assert.equal(w.b, blk.get([...w.testCoins][0]), 'the test block is the block being held out');
+  }
+});
+await test('the gate side thresholds: AUC alone is never enough, and the down side must concentrate stop-outs', () => {
+  const st = { nTopUp: 200, nTopDown: 200, aucUp: 0.60, aucDown: 0.60, aucUpSd: 0, baseUpAuc: 0.52, baseDownAuc: 0.52, evTopUp: 0.02, evAll: 0.01,
+    topDownRate: 0.30, baseDownRate: 0.15, avgTopDown: 0.02, downCost: 0.02 };
+  assert.equal(gateSide('up', st), true); assert.equal(gateSide('down', st), true);
+  assert.equal(gateSide('up', { ...st, baseUpAuc: 0.60 }), false, 'tying the baseline must fail');
+  assert.equal(gateSide('up', { ...st, evTopUp: 0.005 }), false, 'not beating the average sample must fail');
+  assert.equal(gateSide('up', { ...st, nTopUp: 10 }), false, 'too few picks must fail');
+  // the noise case this gate was fixed for: AUC 0.618 with a top-decile stop rate of 0.221 against a 0.174 base rate
+  assert.equal(gateSide('down', { ...st, aucDown: 0.618, topDownRate: 0.221, baseDownRate: 0.174 }), false, 'a 1.27x lift on noise must not count');
+  assert.equal(gateSide('down', { ...st, topDownRate: 0.15, baseDownRate: 0.15 }), false, 'no lift at all must not count');
+  assert.ok(aucSe(0.6) > 0, 'the uncertainty width is never zero');
+});
 await test('AUC: perfect ranking is 1, reversed is 0, a known mixed case is 0.75', () => {
   assert.equal(auc([0.1, 0.2, 0.8, 0.9], [0, 0, 1, 1]), 1);
   assert.equal(auc([0.9, 0.8, 0.2, 0.1], [0, 0, 1, 1]), 0);
@@ -99,17 +158,19 @@ await test('noise fails the gate: neither side is counted', async () => {
   for (let k = 0; k < 20; k++) samples.push(...labelCoin('N' + k, walk(r, 400, 0.04)).samples);
   const res = await fitGate(samples);
   assert.ok(res.ready, res.why);
-  console.log(`     noise: ${samples.length} samples, nTrain ${res.stats.nTrain}, nTest ${res.stats.nTest}, down base ${res.stats.testBaseDown.toFixed(3)}, down top-10% ${res.stats.topDown.toFixed(3)} (${res.stats.nTopDown} picks), AUC up ${res.stats.aucUp.toFixed(3)} down ${res.stats.aucDown.toFixed(3)}`);
-  console.log(`     noise: AUC of trailing volatility alone (vol15) for the down label ${auc(samples.map(s => s.f[4]), samples.map(s => s.d)).toFixed(3)}; of the 15-minute return (r15) ${auc(samples.map(s => s.f[3]), samples.map(s => s.d)).toFixed(3)}`);
+  console.log(`     noise: ${samples.length} samples over ${res.stats.nWindows} windows; down AUC ${res.stats.aucDown.toFixed(3)}, top decile stop rate ${res.stats.topDownRate.toFixed(3)} against ${res.stats.baseDownRate.toFixed(3)} base (lift ${(res.stats.topDownRate / res.stats.baseDownRate).toFixed(2)}x), up AUC ${res.stats.aucUp.toFixed(3)}`);
   assert.equal(res.stats.useUp, false, 'AUC up ' + res.stats.aucUp);
-  assert.equal(res.stats.useDown, false, 'AUC down ' + res.stats.aucDown);
+  assert.equal(res.stats.useDown, false, 'AUC down ' + res.stats.aucDown + ', lift ' + (res.stats.topDownRate / res.stats.baseDownRate).toFixed(2) + 'x');
 });
-await test('a planted pattern passes the gate on time it never trained on', async () => {
+await test('a planted pattern passes the gate on coins it never trained on', async () => {
   const r = rng(33), samples = [];
-  for (let k = 0; k < 30; k++) samples.push(...labelCoin('P' + k, planted(r, 300)).samples);
+  for (let k = 0; k < 40; k++) samples.push(...labelCoin('P' + k, planted(r, 300)).samples);
   const res = await fitGate(samples);
   assert.ok(res.ready, res.why);
+  assert.ok(res.stats.nWindows >= 2, 'the gate must hold out whole coins');
+  console.log(`     planted: ${res.stats.nWindows} windows, AUC up ${res.stats.aucUp.toFixed(3)} down ${res.stats.aucDown.toFixed(3)}, top decile stop rate ${res.stats.topDownRate.toFixed(3)} against ${res.stats.baseDownRate.toFixed(3)} base`);
   assert.ok(res.stats.aucUp > 0.6 && res.stats.aucDown > 0.6, `AUC up ${res.stats.aucUp} down ${res.stats.aucDown}`);
+  assert.ok(res.stats.topDownRate > 1.5 * res.stats.baseDownRate, `the planted pattern must concentrate stop-outs: ${res.stats.topDownRate} against ${res.stats.baseDownRate}`);
   assert.ok(res.stats.useUp || res.stats.useDown, 'at least one side should be counted on a planted pattern');
 });
 

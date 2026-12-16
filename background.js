@@ -3,7 +3,7 @@
 // clocks, runs the engine, and sends the result to the side panel. No trading, no wallet, no Simora access.
 // The pooled learner learns while the panel is open. While a coin is held, an alarm checks it in the background for SELL.
 import { loadCfg, evaluate, holdEval, settleBuy, mergeTrades, modelPredict, jAdd, jDue, jResolve, jStats, trackAfter } from './engine.js';
-import { LEARN, labelCoin, closed, snapshot, addRows, fitGate, pickModel, pumpExplain, mistakeCard } from './learn.js';
+import { LEARN, labelCoin, closed, snapshot, addRows, fitGate, pickModel, pumpExplain, mistakeCard, coinQuality, saveLearned } from './learn.js';
 import * as F from './feeds.js';
 import { siteOf, coinFromUrl, B58 } from './sites.js';
 
@@ -100,14 +100,20 @@ async function learnFrom(tape, rows) {   // label the closed candles of a coin a
 }
 function learnView() {
   const st = L.stats;
-  return { n: L.samples.length, coins: new Set(L.samples.map(s => s.m)).size, pumps: L.pumps.length, fitAt: L.fitAt, why: L.why,
-    sides: st ? { up: { ok: st.useUp, auc: st.aucUp }, down: { ok: st.useDown, auc: st.aucDown } } : null,
+  return { n: L.samples.length, coins: new Set(L.samples.map(s => s.m)).size, pumps: L.pumps.length, fitAt: L.fitAt, why: L.why, window: st?.window ?? null,
+    sides: st ? { up: { ok: st.useUp, auc: st.aucUp, sd: st.aucUpSd, base: st.baseUpAuc, n: st.nTopUp, ev: st.evTopUp },
+      down: { ok: st.useDown, auc: st.aucDown, sd: st.aucDownSd, base: st.baseDownAuc, n: st.nTopDown, ev: st.avgTopDown } } : null,
     pumpCard: L.pumpCard, mistakes: L.mistakes, updated: Date.now() };
 }
 async function saveLearn() {   // at most once a minute while the panel is open
   if (!L.dirty) return;
   L.dirty = false;
-  await chrome.storage.local.set({ learn_samples: L.samples, learn_pumps: L.pumps, learn_cursors: L.cursors, learn_view: learnView() }).catch(() => {});
+  const bag = { learn_samples: L.samples, learn_pumps: L.pumps, learn_cursors: L.cursors, learn_view: learnView() };
+  const how = await saveLearned(bag, L.samples);
+  if (how === 'saved') return;
+  const msg = how === 'trimmed' ? 'Storage was full: kept the newest half of the learner samples and said so here.' : 'Could not save the learner samples: Chrome storage is full. Clear learned data in the panel to make room.';
+  if (how === 'trimmed') L.samples = bag.learn_samples;
+  chrome.runtime.sendMessage({ type: 'LEARN_STORAGE', level: how, msg }).catch(() => {});
 }
 async function refitLearn() {   // every 5 minutes, and only if 100 or more samples arrived since the last fit
   await loadLearn();
@@ -288,7 +294,7 @@ async function refresh() {
     setState({
       status: 'ok', signal: sig, score: base.score, thr: base.thr, agree: base.agree, dq: base.dq, reasons, data: d, plan: base.plan,
       risk: base.risk ? { level: base.risk.level, flags: base.risk.flags, rugged: base.risk.rugged } : tape.rug ? { level: tape.rug.level, flags: [], rugged: false } : null,
-      holders: tape.holders, hold: holdInfo, levels, chart: base.chart, model: tape.model, ind: base.ind,
+      holders: tape.holders, hold: holdInfo, levels, chart: base.chart, model: tape.model, ind: base.ind, coinQ: coinQuality(tape.candles, now),
       flow: f.f60 ? { f15: f.f15, f60: f.f60, f300: f.f300, on: f.haveFlow, lag: f.lag, gap: !!tape.gap && now - tape.gap < 120000 } : null,
       priceAge: (now - tape.priceChangedAt) / 1000, health: F.health(), journal: { buy: jStats(list, 'BUY'), sell: jStats(list, 'SELL'), add: jStats(list, 'ADD') }, updated: now
     });

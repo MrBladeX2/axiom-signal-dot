@@ -1,7 +1,7 @@
 // Axiom Signal Dot v2 - side panel (the display). Renders whatever state the background worker sends.
 import { loadCfg, usd, mcFmt } from './engine.js';
 import { OPEN, SITES, B58 } from './sites.js';
-import { FEATS, LEARN } from './learn.js';
+import { LEARN } from './learn.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
@@ -43,6 +43,7 @@ function render() {
     : s.status === 'stale' ? 'Data stale. Could not reach DexScreener.'
     : s.status === 'ok' && s.priceAge > 30 ? `Price unchanged for ${Math.round(s.priceAge)}s. The coin may be quiet or the feed lagging.` : '';
   $('status').textContent = msg; $('status').hidden = !msg;
+  renderQuality(s);
   pip('pDex', s.health?.dex, 8000, 'DexScreener price'); pip('pGt', s.health?.gt, 20000, 'GeckoTerminal trades'); pip('pRug', s.health?.rug, 400000, 'RugCheck');
 
   gauge(s); renderWhy(s); renderPlan(s); drawChart(s); renderFlow(s); renderRisk(s); renderJournal(s); syncHold(); paintHold(); alertOn(s);
@@ -144,7 +145,9 @@ function renderJournal(s) {
 
 // Pooled learner: learn.js runs in the worker and stores learn_view; the panel only shows it.
 const NOTE = 'Price and volume only. Correlation, not cause. Cannot see news, wallets or social.';
+const EST = 'Historical estimates on held-out coins, not a forecast or financial advice.';
 const fx = (x, d = 3) => (x == null || Number.isNaN(x) ? '-' : Number(x).toFixed(d));
+const pct1 = x => (x == null || Number.isNaN(x) ? '-' : (x > 0 ? '+' : '') + (x * 100).toFixed(1) + '%');
 let learn = null;
 function renderLearn() {
   const c = $('learn'), v = learn; c.replaceChildren(); c.hidden = !v; if (!v) return;
@@ -152,17 +155,50 @@ function renderLearn() {
   c.append(kv('Samples / coins', `${v.n.toLocaleString()} / ${v.coins}`));
   c.append(kv('Last fit', v.fitAt ? age((Date.now() - v.fitAt) / 60000) + ' ago' : 'not yet'));
   if (v.sides) {
-    c.append(kv('Up side', `${v.sides.up.ok ? 'counted' : 'not counted'}, AUC ${fx(v.sides.up.auc)}`));
-    c.append(kv('Down side', `${v.sides.down.ok ? 'counted' : 'not counted'}, AUC ${fx(v.sides.down.auc)}`));
+    for (const [lab, s] of [['Up side', v.sides.up], ['Down side', v.sides.down]]) {
+      c.append(kv(lab, `${s.ok ? 'counted' : 'not counted'}, AUC ${fx(s.auc)} +- ${fx(s.sd)}`));
+      c.append(kv(`  against one feature`, `best single feature ${fx(s.base)} (${s.n} picks)`));
+      c.append(kv(`  after price impact`, s.ok && s.ev != null ? `${pct1(s.ev)} a pick` : 'not enough to judge'));
+    }
+    c.append(el('p', 'mute', `${v.window}. ${EST}`));
+    c.append(el('p', 'mute', 'A side counts only if it beats chance and its best single feature on coins it never saw, with room for uncertainty. Above 0.50 means no skill shown.'));
   } else c.append(el('p', 'mute', v.why || 'Waiting for the first fit. It needs labelled candles from several coins.'));
   c.append(el('p', 'mute', 'Learns while this panel is open, from every coin you open.'));
 }
+function renderQuality(s) {
+  const q = s.coinQ; if (!q) return;
+  const st = s.status === 'ok' ? (q.enough ? 'Chart has enough real minutes for a model score on this coin.'
+    : `Model score off for this coin: ${q.real} of ${q.need} real one-minute candles so far. New pairs and quiet minutes do not count. Every other factor still works.`)
+    : null;
+  if (st) $('status').textContent = st;
+}
+// Data controls: export learned samples and the journal, or reset learned data. Settings and the wallet are never exported.
+let busy = '';
+function setBusy(msg) {
+  const b = $('busy'), s = $('clr');
+  busy = msg; s.disabled = !!msg;
+  b.textContent = msg; b.hidden = !msg;
+  b.classList.toggle('bad', !!msg && !/copied|removed/i.test(msg));
+}
+$('expLearn').onclick = async () => {
+  const { learn_samples = [], learn_pumps = [], journal = [] } = await chrome.storage.local.get(['learn_samples', 'learn_pumps', 'journal']);
+  const text = JSON.stringify({ kind: 'axiom-signal-dot-learn', at: Date.now(), samples: learn_samples, pumps: learn_pumps, journal });
+  try { await navigator.clipboard.writeText(text); setBusy(`copied ${learn_samples.length} samples and ${journal.length} journal entries`); }
+  catch (e) { setBusy('copy failed: ' + e.message); }
+};
+$('clr').onclick = async () => {
+  if (!$('clr').dataset.armed) { $('clr').dataset.armed = '1'; $('clr').textContent = 'Tap again to delete'; setTimeout(() => { $('clr').dataset.armed = ''; $('clr').textContent = 'Clear learned data'; }, 6000); return; }
+  $('clr').dataset.armed = ''; $('clr').textContent = 'Clear learned data';
+  await chrome.storage.local.remove(['learn_samples', 'learn_pumps', 'learn_cursors', 'learn_model', 'learn_view']);
+  setBusy('learned samples and models removed'); showLearn(null);
+};
 function renderPumps() {
   const c = $('pumps'), v = learn, p = v?.pumpCard; c.replaceChildren(); c.hidden = !v; if (!v) return;
   c.append(el('p', '', 'What looked different before a pump'));
   c.append(el('p', 'mute', 'A pump is a 30% rise within 10 minutes. The features are those of the candle before it.'));
   if (!p || !p.top) c.append(el('p', 'mute', `${v.pumps} pumps so far. Reasons appear at ${LEARN.minPumps}.`));
   else for (const f of p.top) c.append(kv(`${f.dir === 'higher' ? 'Higher' : 'Lower'} than usual: ${f.name}`, `${f.hit} of ${f.n} pumps in the ${f.dir === 'higher' ? 'top' : 'bottom'} fifth (normal 20%)`));
+  c.append(el('p', 'mute', 'These are associations, measured before the pump. They do not show what caused it: news, a wallet or a listing can move a coin and none of that is visible here.'));
   c.append(el('p', 'mute', NOTE));
 }
 function renderMistakes() {
@@ -254,7 +290,10 @@ function connect() {
   const ping = setInterval(() => { try { port.postMessage('ping'); } catch (e) {} }, 20000);
   port.onDisconnect.addListener(() => { clearInterval(ping); setTimeout(connect, 1000); });
 }
-chrome.runtime.onMessage.addListener(m => { if (m.type === 'SIGNAL_UPDATE') { state = m.state; render(); } });
+chrome.runtime.onMessage.addListener(m => {
+  if (m.type === 'SIGNAL_UPDATE') { state = m.state; render(); }
+  else if (m.type === 'LEARN_STORAGE') setBusy(m.msg);
+});
 $('refresh').onclick = () => chrome.runtime.sendMessage({ type: 'REFRESH_NOW' });
 
 // Settings
@@ -279,11 +318,6 @@ chrome.storage.onChanged.addListener((c, area) => {
   if (area === 'local' && c.wallet_held) renderWallet(c.wallet_held.newValue);
 });
 chrome.storage.local.get('new_pairs').then(({ new_pairs }) => renderNewPairs(new_pairs));
-$('export').onclick = async () => {
-  const b = $('export'), { learn_samples = [] } = await chrome.storage.local.get('learn_samples');
-  try { await navigator.clipboard.writeText(JSON.stringify({ features: FEATS, samples: learn_samples })); b.textContent = `Copied ${learn_samples.length} samples`; }
-  catch (e) { b.textContent = 'Copy failed: ' + e.message; }
-};
 // Moving it to a PC: zipper.html reads these files (it runs as an extension page) and builds the zip in the browser.
 $('zipPc').onclick = () => chrome.tabs.create({ url: chrome.runtime.getURL('zipper.html') });
 connect();
