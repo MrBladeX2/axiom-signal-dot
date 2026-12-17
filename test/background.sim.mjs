@@ -21,10 +21,12 @@ const area = a => ({
     if (a === 'local' && listeners.changed && Object.keys(changes).length) listeners.changed(changes, 'local');
   }
 });
+// store.local and store.session hold the data; LS and SS are the chrome.storage APIs over them.
+const LS = area('local'), SS = area('session');
 const ev = name => ({ addListener: f => (listeners[name] = f) });
 globalThis.chrome = {
   runtime: { sendMessage: async m => { sent.push(m); }, onConnect: ev('connect'), onMessage: ev('message'), getURL: p => 'chrome-extension://x/' + p },
-  storage: { local: area('local'), session: area('session'), onChanged: ev('changed') },
+  storage: { local: LS, session: SS, onChanged: ev('changed') },
   tabs: { get: async id => ({ id, url: urlNow, active: true }), query: async () => [{ id: 7 }], sendMessage: async () => ({ mint: null }), onActivated: ev('activated'), onUpdated: ev('updated') },
   action: { onClicked: ev('clicked'), setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {} },
   sidePanel: { open: async () => {} },
@@ -109,7 +111,7 @@ await test('order flow, risk and holders reach the panel', () => {
   assert.equal(s.risk.level, 'good'); assert.equal(s.holders.top10, 31.5); assert.ok(s.reasons.length > 0); assert.equal(s.dq, 'full');
 });
 await test('holding mode: exit levels and P/L appear, journal exists', async () => {
-  await store.local.set({ ['hold_' + MINT]: { entryMc: price * 1e9 / 1.5, text: '66k', since: Date.now() - 120000 } });
+  await LS.set({ ['hold_' + MINT]: { entryMc: price * 1e9 / 1.5, text: '66k', since: Date.now() - 120000 } });
   listeners.message({ type: 'REFRESH_NOW' }, {}, () => {});
   await sleep(1600);
   const s = last(); assert.ok(s.hold, 'no hold info'); assert.ok(s.hold.pnl > 30, 'pnl ' + s.hold.pnl); assert.ok(['HOLD', 'WATCH', 'SELL', 'BUY MORE'].includes(s.signal));
@@ -117,7 +119,7 @@ await test('holding mode: exit levels and P/L appear, journal exists', async () 
   assert.ok(store.local['peak_' + MINT] > 0, 'peak not saved');
 });
 await test('a soft SELL is not shown on the first look (confirmation), end to end', async () => {
-  await store.local.set({ ['hold_' + MINT]: { entryMc: price * 1e9 / 0.6, text: '170k', since: Date.now() - 120000 } });   // down ~40%: past the stop
+  await LS.set({ ['hold_' + MINT]: { entryMc: price * 1e9 / 0.6, text: '170k', since: Date.now() - 120000 } });   // down ~40%: past the stop
   listeners.message({ type: 'REFRESH_NOW' }, {}, () => {});
   await sleep(1300);
   const early = [...sent].reverse().find(m => m.type === 'SIGNAL_UPDATE' && m.state.hold)?.state;
@@ -126,7 +128,7 @@ await test('a soft SELL is not shown on the first look (confirmation), end to en
   assert.match(early.reasons.map(r => r.txt).join(' '), /Stop loss|Confirming/);
   await sleep(6500);
   assert.equal(last().signal, 'SELL'); assert.ok(store.local.journal.some(e => e.kind === 'SELL'), 'SELL should be journaled');
-  await store.local.remove(['hold_' + MINT]);
+  await LS.remove(['hold_' + MINT]);
 });
 await test('RugCheck outage does not break the signal', async () => {
   rugMode = 'down'; listeners.message({ type: 'REFRESH_NOW' }, {}, () => {}); await sleep(1500);
@@ -166,23 +168,23 @@ await test('switching coins resets state (older page script message still works)
 });
 
 await test('a held coin is checked while another coin is on screen: a hard stop notifies SELL, the panel keeps its coin', async () => {
-  await store.local.set({ ['hold_' + MINT]: { entryMc: price * 1e9 / 0.5, text: '2x', since: Date.now() - 120000 } });   // down 50%: past 1.5x the stop
+  await LS.set({ ['hold_' + MINT]: { entryMc: price * 1e9 / 0.5, text: '2x', since: Date.now() - 120000 } });   // down 50%: past 1.5x the stop
   urlNow = `https://axiom.trade/meme/${PAIR}`; listeners.message({ type: 'PAGE', url: urlNow, dom: null }, { tab: { active: true } }, () => {}); await sleep(300);
   notes.length = 0; await listeners.alarm({ name: 'hold' }); await sleep(500);
   assert.equal(last().mint, PAIR, 'the panel must keep the coin on screen');
   assert.ok(notes.some(n => n.title === 'SELL SIM'), 'no SELL notification: ' + JSON.stringify(notes));
-  await store.local.remove(['hold_' + MINT]);
+  await LS.remove(['hold_' + MINT]);
 });
 await test('a held coin is checked while the page is unsupported: a soft stop waits for the confirmation, then notifies SELL', async () => {
   store.local.cfg = { ...store.local.cfg, v: 5, confirm: 3 }; listeners.changed({ cfg: { newValue: store.local.cfg } }, 'local');
-  await store.local.set({ ['hold_' + PAIR]: { entryMc: price * 1e9 / 0.65, text: '-35%', since: Date.now() - 120000 } });   // down 35%: a soft stop, confirmed for 3 s
+  await LS.set({ ['hold_' + PAIR]: { entryMc: price * 1e9 / 0.65, text: '-35%', since: Date.now() - 120000 } });   // down 35%: a soft stop, confirmed for 3 s
   urlNow = 'https://example.com/'; listeners.activated({ tabId: 7 }); await sleep(300);
   assert.equal(last().paused, true);
   notes.length = 0; await listeners.alarm({ name: 'hold' }); await sleep(400);
   assert.equal(notes.length, 0, 'a soft stop must not notify on its first check');
   await sleep(3300); await listeners.alarm({ name: 'hold' }); await sleep(400);
   assert.ok(notes.some(n => n.title === 'SELL SIM'), 'no SELL notification after the confirmation: ' + JSON.stringify(notes));
-  await store.local.remove(['hold_' + PAIR]);
+  await LS.remove(['hold_' + PAIR]);
 });
 const setWallet = async () => { listeners.changed({ cfg: { newValue: store.local.cfg } }, 'local'); await sleep(800); };
 await test('a wallet holding turns Holding on by itself, with no button press', async () => {
@@ -197,13 +199,13 @@ await test('when the wallet no longer holds the coin, the automatic hold goes aw
   assert.deepEqual(store.local.wallet_held.list, []);
 });
 await test('a hold set by hand is never removed by the wallet check', async () => {
-  await store.local.set({ ['hold_' + MINT]: { entryMc: 5e4, text: '50k', since: Date.now() } });
+  await LS.set({ ['hold_' + MINT]: { entryMc: 5e4, text: '50k', since: Date.now() } });
   walletMode = 'none'; await setWallet();
   assert.ok(store.local['hold_' + MINT], 'manual hold removed'); assert.equal(store.local['hold_' + MINT].auto, undefined);
-  await store.local.remove(['hold_' + MINT]);
+  await LS.remove(['hold_' + MINT]);
 });
 await test('a holding the user turned off by hand is not put back while the wallet keeps it', async () => {
-  await store.local.set({ wallet_dismissed: [MINT] }); walletMode = 'holding'; await setWallet();
+  await LS.set({ wallet_dismissed: [MINT] }); walletMode = 'holding'; await setWallet();
   assert.equal(store.local['hold_' + MINT], undefined, 'dismissed holding came back');
   assert.deepEqual(store.local.wallet_dismissed, [MINT]);
   walletMode = 'none'; await setWallet();
@@ -216,8 +218,6 @@ await test('a failed wallet lookup keeps the last result instead of dropping hol
   assert.ok(store.local['hold_' + MINT]?.auto, 'a failed lookup removed the holding');
   rpcMode = 'ok'; walletMode = 'none'; await setWallet();
 });
-
-console.log(failures ? `\n${failures} failure(s)` : '\nsimulation passed');
 
 console.log(failures ? `\n${failures} failure(s)` : '\nsimulation passed');
 process.exit(failures ? 1 : 0);
