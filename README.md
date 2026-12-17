@@ -1,4 +1,4 @@
-# MintPulse v3.0
+# MintPulse v3.1
 
 A persistent side-panel dot for the coin you are viewing on **Axiom, GMGN, Terminal (Padre), Photon, BullX or DexScreener**: green BUY, red bearish SELL, amber WAIT / early WATCH, and position-aware HOLD / SELL / BUY MORE.
 It reads public market data only. No API key needed, no login, no wallet connection (an optional public address is read for balances only), no trades, and it never reads or touches any paper-trading extension (Simora included).
@@ -8,6 +8,23 @@ It reads public market data only. No API key needed, no login, no wallet connect
 2. `chrome://extensions` > **Developer mode** > **Load unpacked** (or the reload arrow if upgrading). Chrome 116 or newer.
 3. Open a coin on Axiom, click the toolbar icon. Your old settings carry over; new ones start at sensible defaults.
 4. **To move it to a PC:** open the panel and tap **Make a zip**. The page it opens reads these files and downloads `mintpulse.zip`; send that file to your PC, unzip it, and load the folder with **Load unpacked**. If your browser cannot save the zip there, the same page offers a single HTML file to open on the PC instead.
+
+## New in 3.1: the trainer no longer counts noise
+
+The extension's own code is unchanged in 3.1. What changed is the optional chart-forecast trainer (`train.py`) and the tests that guard it.
+
+- **`train.py` used to count a noise model.** On pure random walks it switched the down side on (AUC around 0.62-0.64), and its top decile really did hit the stop 1.9x as often as its average sample. That looks like skill and is not: the stop distance comes from trailing ATR, so "stop hit first" is itself partly predictable from volatility. Raising the lift bar from 1.25x to 1.75x changed nothing, because the artefact clears every threshold.
+- **It now uses the same rule as the in-panel learner.** A side counts only when the model's AUC, minus two standard errors, is above both chance and the best single feature of the same 14, also plus two errors. The uncertainty width is pinned at 300 samples, so one lucky period cannot shrink it. On the parity data that rejects both noise sides and still detects a planted pattern.
+- **Fixed test harnesses.** The background simulation's fake `chrome.storage.local` had no `set` or `remove`, so six wallet and holding tests threw instead of running; they pass now. A learner test fixture claimed a 0.60 AUC cleared a 0.52 baseline, which the gate's two-standard-error margin has never allowed.
+- **No change to signals, thresholds or the model group.** If you do not run `train.py`, nothing about the extension behaves differently.
+
+## Renamed in 3.0: Axiom Signal Dot is now MintPulse
+
+The same extension under a new name, because it reads more than Axiom. Nothing about its behaviour changed in the rename.
+
+- **What moves.** The panel title, the notification icon's folder, the downloaded zip (`mintpulse.zip`) and the learner export's `kind` field all say MintPulse now.
+- **Keep your settings: replace the files, do not move the folder.** An unpacked extension's ID comes from its folder path, and Chrome keys its storage to that ID. Overwrite the files in the folder you already load and tap the reload arrow: the ID stays, so your settings, holdings, journal and learner samples are still there. Load a folder at a different path instead and it is a new extension with empty storage.
+- **Do not keep both.** Two copies both reading the same tab each show their own dot state.
 
 ## New in 2.8.5: bearish SELL and early WATCH signals
 
