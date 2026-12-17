@@ -139,7 +139,7 @@ see news, wallets or social."**
 before the stop within 10 minutes** is after a chart like this, and the reverse for the down side. Stop and target are per
 candle, exactly as in the learner above, and `python test/parity.py` checks that the two label candles the same way.
 1. `pip install numpy requests`, then `python train.py` in this folder (about 10 minutes; options: `--horizon --cost --pools --step`).
-2. It keeps 30% of the coins unseen and reports AUC, the average return of its top 10% picks after costs, and the stop-hit rate. A side is switched on only if it clears the bar on those unseen coins.
+2. It keeps 30% of the coins unseen and reports AUC, the average return of its top 10% picks after costs, and the stop-hit rate. A side is switched on only if it clears the bar on those unseen coins: AUC at least 0.55 and a lower edge, minus two standard errors, above both chance and the best single feature of the same 14. Without that baseline test, pure noise switched the down side on (AUC around 0.62-0.64), because the stop distance comes from trailing ATR, so "stop hit first" is itself partly predictable from volatility.
 3. Put `model.json` next to `manifest.json` and reload the extension. The learner does not need it: it trains itself from the coins you open.
 
 On price and volume alone most runs will switch **nothing** on. That is the correct result, not a bug: the extension then ignores the model. It cannot see rugs, bundled wallets or social hype. Retrain now and then, because meme coin behaviour drifts. It needs 16 minutes of chart on a coin.
@@ -149,7 +149,7 @@ On price and volume alone most runs will switch **nothing** on. That is the corr
 - `node test/learn.test.mjs`: the learner on synthetic prices (stop-first labels, features that do not change when later candles are removed, labelling in two passes equals one pass, one pump event per run, noise failing the gate, a planted pattern passing it, mistakes, the rolling store, the per-side model choice).
 - `node test/sites.test.mjs`: which pages count as a coin on each site, and that wallet pages, other chains and look-alike domains do not.
 - `node test/background.sim.mjs`: the real service worker against a fake Chrome and fake APIs (detection on GMGN, Terminal and Axiom pages, polling clocks, holding, SELL confirmation, outages, coin switching, and a background refit that does not block the 1-second loop).
-- `python test/parity.py`: the Python and JavaScript chart features match, the Python and JavaScript labels match (stop, target, up / down / pump, return), and the trainer rejects pure noise.
+- `python test/parity.py`: the Python and JavaScript chart features match, the Python and JavaScript labels match (stop, target, up / down / pump, return), and the trainer rejects pure noise while still detecting a planted pattern. Both gates use the same rule as the in-panel learner: a model's AUC must clear chance and the best single feature by two standard errors.
 
 These use synthetic data. They show the wiring and rules work; they do not show profit.
 
