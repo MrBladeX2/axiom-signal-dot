@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 
 const MINT = 'DAauoRhXGTdPEQZvimj81ahwMT54i4QsCXX6aR7fZDWr', PAIR = 'A13BWj1t5TfDhmactFFKkBA7cmRUf9ryHbTHzUMJiUdb', WALLET = '9BB6NFEcjBCtnNLFko2FqVQBq8HHM13kCyYcdQbgpump';
 const sent = [], notes = [], listeners = {}, store = { local: {}, session: {} }, calls = { dexPair: 0, trades: 0, candles: 0, rug: 0, info: 0, discover: 0 };
-let failures = 0, price = 1e-4, rugMode = 'ok', rpcMode = 'ok', walletMode = 'none', urlNow = `https://gmgn.ai/sol/token/${MINT}`;
+let failures = 0, price = 1e-4, rugMode = 'ok', rpcMode = 'ok', walletMode = 'none', dexMode = 'ok', urlNow = `https://gmgn.ai/sol/token/${MINT}`;
 process.on('unhandledRejection', e => { failures++; console.log('UNHANDLED REJECTION', e); });
 const area = a => ({
   get: async k => (k == null ? { ...store[a] } : Object.fromEntries((Array.isArray(k) ? k : [k]).filter(x => x in store[a]).map(x => [x, structuredClone(store[a][x])]))),
@@ -51,7 +51,7 @@ globalThis.fetch = async (url, opts = {}) => {
     if (url.includes('/token-pairs/v1/solana/')) { calls.discover++; return json(last === MINT ? [pair()] : []); }
     if (url.includes('/latest/dex/tokens/')) return json({ pairs: last === MINT ? [pair()] : null });
     if (url.includes('/latest/dex/pairs/solana/')) { if (last !== PAIR) return json({ pairs: null }); calls.dexPair++; price *= 1 + 0.0004 + (Math.random() - 0.5) * 0.0008; return json({ pairs: [pair()] }); }
-    if (url.includes('/tokens/v1/solana/')) return json([pair()]);
+    if (url.includes('/tokens/v1/solana/')) return json(dexMode === 'noprice' ? [] : [pair()]);   // noprice: DexScreener answers but has no pool for the token
     return json({ pairs: null });
   }
   if (url.includes('/trades')) {
@@ -217,6 +217,43 @@ await test('a failed wallet lookup keeps the last result instead of dropping hol
   rpcMode = 'down'; await setWallet();
   assert.ok(store.local['hold_' + MINT]?.auto, 'a failed lookup removed the holding');
   rpcMode = 'ok'; walletMode = 'none'; await setWallet();
+});
+await test('a missing price does not drop an automatic holding the wallet still holds', async () => {
+  walletMode = 'holding'; await setWallet();
+  assert.ok(store.local['hold_' + MINT]?.auto, 'setup: holding not detected');
+  dexMode = 'noprice'; await setWallet();
+  assert.ok(store.local['hold_' + MINT]?.auto, 'a missing price dropped the holding');
+  assert.deepEqual(store.local.wallet_held.list, [], 'an unpriced balance must not be counted as a verified holding');
+  dexMode = 'ok'; await setWallet();
+  assert.ok(store.local['hold_' + MINT]?.auto, 'the hold did not survive the outage');
+  walletMode = 'none'; await setWallet();
+  assert.equal(store.local['hold_' + MINT], undefined, 'cleanup: the hold stayed after the wallet let go');
+});
+await test('a dismissed holding is not forgotten while its price is missing', async () => {
+  await LS.set({ wallet_dismissed: [MINT] }); walletMode = 'holding'; await setWallet();
+  assert.equal(store.local['hold_' + MINT], undefined, 'setup: the dismissed holding came back');
+  dexMode = 'noprice'; await setWallet();
+  assert.deepEqual(store.local.wallet_dismissed, [MINT], 'the dismissal was dropped during the price outage');
+  dexMode = 'ok'; await setWallet();
+  assert.equal(store.local['hold_' + MINT], undefined, 'the dismissed holding came back once the price returned');
+  await LS.set({ wallet_dismissed: [] }); walletMode = 'none'; await setWallet();
+});
+await test('a worker restart does not replay the SELL notification for the same exit', async () => {
+  urlNow = 'https://example.com/'; listeners.activated({ tabId: 7 }); await sleep(300);
+  await listeners.alarm({ name: 'hold' }); await sleep(300);   // no holds: clears stale in-memory state from the tests above
+  await LS.set({ ['hold_' + PAIR]: { entryMc: price * 1e9 / 0.65, text: '-35%', since: Date.now() - 120000 } });   // down 35%: a soft stop
+  notes.length = 0;
+  await listeners.alarm({ name: 'hold' }); await sleep(400);
+  await sleep(3300); await listeners.alarm({ name: 'hold' }); await sleep(400);
+  assert.equal(notes.filter(n => n.title === 'SELL SIM').length, 1, 'expected exactly one notification before the restart');
+  store.session.state = { status: 'ok', mint: PAIR, paused: true };   // what the fresh worker restores: the page is unsupported, the hold is live
+  await import('../background.js?restart=' + Date.now());   // Chrome restarts the worker at will; storage survives, memory does not
+  await sleep(300);
+  notes.length = 0;
+  await listeners.alarm({ name: 'hold' }); await sleep(400);
+  await sleep(3300); await listeners.alarm({ name: 'hold' }); await sleep(400);
+  assert.equal(notes.filter(n => n.title === 'SELL SIM').length, 0, 'the restart replayed the SELL notification');
+  await LS.remove(['hold_' + PAIR]);
 });
 
 console.log(failures ? `\n${failures} failure(s)` : '\nsimulation passed');
