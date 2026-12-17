@@ -81,7 +81,8 @@ def gating():
     noise = [walk(rng, 400, drift=0.0, vol=0.04) for _ in range(60)]
     m = T.train(noise, cost=0.02, H=10, step=2)
     s = m["stats"]
-    print("noise  : aucUp %.3f aucDown %.3f useUp %s useDown %s  (nTest %d)" % (s["aucUp"], s["aucDown"], s["useUp"], s["useDown"], s["nTest"]))
+    print("noise  : aucUp %.3f (best feature %s %.3f) aucDown %.3f (best feature %s %.3f) useUp %s useDown %s  (nTest %d)"
+          % (s["aucUp"], s["baseFeatureUp"], s["baseAucUp"], s["aucDown"], s["baseFeatureDown"], s["baseAucDown"], s["useUp"], s["useDown"], s["nTest"]))
     assert not s["useUp"] and not s["useDown"], "pure noise must not switch the model on"
     assert len(m["mean"]) == 14 and len(m["up"]["w"]) == 14 and m["version"] == 3
 
@@ -104,7 +105,8 @@ def gating():
         pl.append(D)
     m2 = T.train(pl, cost=0.02, H=10, step=1)
     s2 = m2["stats"]
-    print("planted: aucUp %.3f aucDown %.3f useUp %s useDown %s  testEvTopUp %.3f" % (s2["aucUp"], s2["aucDown"], s2["useUp"], s2["useDown"], s2["testEvTopUp"]))
+    print("planted: aucUp %.3f (best feature %s %.3f) aucDown %.3f (best feature %s %.3f) useUp %s useDown %s  testEvTopUp %.3f"
+          % (s2["aucUp"], s2["baseFeatureUp"], s2["baseAucUp"], s2["aucDown"], s2["baseFeatureDown"], s2["baseAucDown"], s2["useUp"], s2["useDown"], s2["testEvTopUp"]))
     assert s2["aucUp"] > 0.6 and s2["aucDown"] > 0.6, "trainer should detect a planted pattern"
     print("GATING OK")
 

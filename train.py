@@ -10,8 +10,12 @@ minutes (the "up" model), and how likely is the stop to be hit first (the "down"
 Each candle has its own stop: 2.5 x its 14-candle ATR%, kept between 8% and 30%. The target is 1.5 x the stop. If both
 sit inside one candle, the stop counts first (the cautious call). label_at() must match labelAt() in learn.js (test/parity.py checks it).
 The extension only counts a side when it passes the checks below on coins the model never saw:
-  up   : AUC >= 0.55, and the model's top 10% picks earn a positive average return AFTER costs and beat the average sample
-  down : AUC >= 0.55, and its top 10% picks hit the stop at least 1.25x as often as normal
+  up   : AUC >= 0.55, its edge clear of both chance and the best single feature's, and the model's top 10% picks earn a
+         positive average return AFTER costs and beat the average sample
+  down : the same AUC and baseline checks, and its top 10% picks hit the stop at least 1.25x as often as normal
+The baseline is the best of the same 14 features, sign-fixed on training and measured on the test coins: a model that cannot
+beat one feature has learned no combination worth counting. Without it, pure noise passed the down side (AUC 0.62-0.64),
+because the stop distance comes from trailing ATR, so "stop hit first" is itself partly predictable from volatility.
 Price and volume only: it cannot see rugs, bundled wallets or social hype. Most of the time, on pure price data, a side will
 NOT pass. That is the honest result, and the extension then ignores the model."""
 import argparse, json, random, time
@@ -20,6 +24,8 @@ import numpy as np
 API = "https://api.geckoterminal.com/api/v2/networks/solana"
 FEATS = ["r1", "r3", "r5", "r15", "vol15", "dd15", "pos15", "vacc", "upfrac", "rng5", "ext15", "wick3", "logvol5", "sinceHigh"]  # must match modelFeats() in engine.js
 STOP_MIN, STOP_MAX, STOP_K, TARGET_K, PUMP_PCT = 8.0, 30.0, 2.5, 1.5, 1.3   # must match stopPctAt() and labelAt() in engine.js / learn.js
+MIN_SIDE = 300                      # the gate's uncertainty width is fixed at this sample size, as LEARN.minSide in learn.js
+MIN_AUC, DOWN_LIFT = 0.55, 1.25     # the same bar the extension's own learner uses
 
 
 def densify(rows):
@@ -102,6 +108,12 @@ def auc(p, y):
     return float((r[y == 1].sum() - n1 * (n1 + 1) / 2) / (n1 * n0)) if n1 and n0 else float("nan")
 
 
+def auc_se(a):
+    """The uncertainty width around one measured AUC, fixed at MIN_SIDE samples so it never shrinks to nothing on one lucky
+    period. Same constant as aucSe() in learn.js."""
+    return float(np.sqrt(max(a * (1 - a), 0) * (2.0 / 3.0) / MIN_SIDE))
+
+
 def train(pools, cost=0.02, H=10, step=2, seed=7, min_top=50):
     """Holds out 30% of the coins, so every score below is on coins the model never saw. (The learner in the extension splits by time instead.)"""
     pools = list(pools); random.Random(seed).shuffle(pools)
@@ -133,9 +145,22 @@ def train(pools, cost=0.02, H=10, step=2, seed=7, min_top=50):
         st["testTop10" + N] = float(yte[top].mean()) if top.any() else float("nan")   # ...when the model was in its top 10% most confident
         if name == "up":
             st["testEvTopUp"] = float((Rte[top] - cost).mean()) if top.any() else float("nan")
+        # the best single feature of the same 14, sign-fixed on training and measured on the test coins (as winFit() in learn.js)
+        base, base_j = 0.5, -1
+        for j in range(Xtr.shape[1]):
+            if not (auc(Xtr[:, j], ytr) >= 0.5): continue
+            bte = auc(Xte[:, j], yte)
+            if bte > base: base, base_j = bte, j
+        st["baseAuc" + N] = base
+        st["baseFeature" + N] = FEATS[base_j] if base_j >= 0 else None
         out[name] = {"w": w.tolist(), "b": float(b)}
-    st["useUp"] = bool(st["aucUp"] >= 0.55 and st["nTopUp"] >= min_top and st["testEvTopUp"] > 0 and st["testEvTopUp"] > st["testEvAll"])
-    st["useDown"] = bool(st["aucDown"] >= 0.55 and st["nTopDown"] >= min_top and st["testTop10Down"] >= 1.25 * st["testBaseDown"])
+    # A side counts only when its lower edge clears both chance and the best single feature's upper edge, two standard
+    # errors either way: the same rule as gateSide() in learn.js.
+    def edge(side):
+        a, b = st["auc" + side.title()], st["baseAuc" + side.title()]
+        return a >= MIN_AUC and a - 2 * auc_se(a) > max(0.5, b + 2 * auc_se(b))
+    st["useUp"] = bool(edge("up") and st["nTopUp"] >= min_top and st["testEvTopUp"] > 0 and st["testEvTopUp"] > st["testEvAll"])
+    st["useDown"] = bool(edge("down") and st["nTopDown"] >= min_top and st["testTop10Down"] >= DOWN_LIFT * st["testBaseDown"])
     out["stats"] = st
     return out
 
