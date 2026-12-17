@@ -46,10 +46,12 @@ const json = (o, ok = true, status = 200) => ({ ok, status, headers: { get: () =
 globalThis.fetch = async (url, opts = {}) => {
   url = String(url); const last = url.split('?')[0].split('/').pop();
   if (url.includes('model.json')) return json({}, false, 404);
-  if (url.includes('api.mainnet-beta.solana.com')) {   // the Solana RPC: the wallet holds MINT only when walletMode is 'holding'
+  if (url.includes('api.mainnet-beta.solana.com')) {   // the Solana RPC: the wallet holds MINT only when walletMode is 'holding'; a batched reply keeps request order
     if (rpcMode === 'down') throw Object.assign(new Error('rpc unreachable'), { status: 503 });   // a mock outage must not arm the real back-off, or later wallet steps abort silently
-    const prog = JSON.parse(opts.body).params[1].programId, mine = prog === 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA' && walletMode === 'holding';
-    return json({ jsonrpc: '2.0', id: 1, result: { value: mine ? [{ account: { data: { parsed: { info: { mint: MINT, tokenAmount: { uiAmount: 100000 } } } } } }] : [] } });
+    const body = JSON.parse(opts.body), batch = Array.isArray(body) ? body : [body];
+    const out = batch.map(b => { const mine = b.params[1].programId === 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA' && walletMode === 'holding';
+      return { jsonrpc: '2.0', id: b.id, result: { value: mine ? [{ account: { data: { parsed: { info: { mint: MINT, tokenAmount: { uiAmount: 100000 } } } } } }] : [] } }; });
+    return json(Array.isArray(body) ? out : out[0]);
   }
   if (url.includes('api.dexscreener.com')) {   // behaves like the real API: a mint finds its pairs, a pair address only answers the pair endpoint
     if (url.includes('/token-pairs/v1/solana/')) { calls.discover++; return json(last === MINT ? [pair()] : []); }

@@ -1,4 +1,4 @@
-# MintPulse v3.1.1
+# MintPulse v3.1.2
 
 A persistent side-panel dot for the coin you are viewing on **Axiom, GMGN, Terminal (Padre), Photon, BullX or DexScreener**: green BUY, red bearish SELL, amber WAIT / early WATCH, and position-aware HOLD / SELL / BUY MORE.
 It reads public market data only. No API key needed, no login, no wallet connection (an optional public address is read for balances only), no trades, and it never reads or touches any paper-trading extension (Simora included).
@@ -8,6 +8,10 @@ It reads public market data only. No API key needed, no login, no wallet connect
 2. `chrome://extensions` > **Developer mode** > **Load unpacked** (or the reload arrow if upgrading). Chrome 116 or newer.
 3. Open a coin on Axiom, click the toolbar icon. Your old settings carry over; new ones start at sensible defaults.
 4. **To move it to a PC:** open the panel and tap **Make a zip**. The page it opens reads these files and downloads `mintpulse.zip`; send that file to your PC, unzip it, and load the folder with **Load unpacked**. If your browser cannot save the zip there, the same page offers a single HTML file to open on the PC instead.
+
+## New in 3.1.2: the wallet check halves its RPC calls
+
+The balance lookup now asks for both token programs (classic SPL and Token-2022) in **one batched request** instead of two, halving the check's calls to the public Solana RPC. This also fixed the test suite: the simulation's rapid wallet syncs were exhausting the request budget, so the last syncs of a run silently aborted. No change to signals or thresholds.
 
 ## New in 3.1.1: holdings survive a price-feed miss, SELL notices survive a restart
 

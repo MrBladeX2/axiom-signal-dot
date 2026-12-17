@@ -98,12 +98,14 @@ export function parseRug(j) {   // defensive: field names are read leniently so 
 
 // ---------- Wallet check: token balances of a public address (read-only; never a key or a seed phrase) ----------
 const RPC = 'https://api.mainnet-beta.solana.com', TOKEN_PROGRAMS = ['TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'];   // classic SPL and Token-2022
-export async function walletBalances(owner) {   // Map mint -> amount held (only amounts above zero)
+export async function walletBalances(owner) {   // Map mint -> amount held (only amounts above zero). Both token programs in one batched call.
   const bal = new Map();
-  for (const programId of TOKEN_PROGRAMS) {
-    const j = await http('rpc', RPC, { 'content-type': 'application/json' }, { jsonrpc: '2.0', id: 1, method: 'getTokenAccountsByOwner', params: [owner, { programId }, { encoding: 'jsonParsed' }] });
-    if (j?.error) throw new Error('RPC: ' + (j.error.message || 'error'));
-    for (const a of j?.result?.value || []) {
+  const body = TOKEN_PROGRAMS.map(programId => ({ jsonrpc: '2.0', id: programId, method: 'getTokenAccountsByOwner', params: [owner, { programId }, { encoding: 'jsonParsed' }] }));
+  const j = await http('rpc', RPC, { 'content-type': 'application/json' }, body);
+  const replies = Array.isArray(j) ? j : [j];   // a batch comes back as an array; tolerate a single reply
+  for (const r of replies) {
+    if (r?.error) throw new Error('RPC: ' + (r.error.message || 'error'));
+    for (const a of r?.result?.value || []) {
       const info = a.account?.data?.parsed?.info, amt = +info?.tokenAmount?.uiAmount || 0;
       if (info?.mint && amt > 0) bal.set(info.mint, (bal.get(info.mint) || 0) + amt);
     }
