@@ -131,10 +131,15 @@ await test('walk-forward split: no coin on both sides, and every training candle
   }
 });
 await test('the gate side thresholds: AUC alone is never enough, and the down side must concentrate stop-outs', () => {
-  const st = { nTopUp: 200, nTopDown: 200, aucUp: 0.60, aucDown: 0.60, aucUpSd: 0, baseUpAuc: 0.52, baseDownAuc: 0.52, evTopUp: 0.02, evAll: 0.01,
+  // aucSe is pinned at the minimum sample size (300), so clearing a 0.52 baseline outright takes an AUC of about 0.613:
+  // two standard errors on each side is a real margin, not a formality. The fixture sits above that bar on both sides.
+  const st = { nTopUp: 200, nTopDown: 200, aucUp: 0.66, aucDown: 0.66, aucUpSd: 0, baseUpAuc: 0.52, baseDownAuc: 0.52, evTopUp: 0.02, evAll: 0.01,
     topDownRate: 0.30, baseDownRate: 0.15, avgTopDown: 0.02, downCost: 0.02 };
   assert.equal(gateSide('up', st), true); assert.equal(gateSide('down', st), true);
-  assert.equal(gateSide('up', { ...st, baseUpAuc: 0.60 }), false, 'tying the baseline must fail');
+  // where the bar actually sits: 0.60 against a 0.52 baseline is inside two standard errors either way, so it must not count
+  assert.equal(gateSide('up', { ...st, aucUp: 0.60 }), false, 'a 0.60 AUC against a 0.52 baseline is inside the margin');
+  assert.equal(gateSide('down', { ...st, aucDown: 0.60 }), false, 'the same margin applies to the down side');
+  assert.equal(gateSide('up', { ...st, baseUpAuc: 0.66 }), false, 'tying the baseline must fail');
   assert.equal(gateSide('up', { ...st, evTopUp: 0.005 }), false, 'not beating the average sample must fail');
   assert.equal(gateSide('up', { ...st, nTopUp: 10 }), false, 'too few picks must fail');
   // the noise case this gate was fixed for: AUC 0.618 with a top-decile stop rate of 0.221 against a 0.174 base rate
