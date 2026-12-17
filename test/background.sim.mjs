@@ -8,16 +8,20 @@ const MINT = 'DAauoRhXGTdPEQZvimj81ahwMT54i4QsCXX6aR7fZDWr', PAIR = 'A13BWj1t5Tf
 const sent = [], notes = [], listeners = {}, store = { local: {}, session: {} }, calls = { dexPair: 0, trades: 0, candles: 0, rug: 0, info: 0, discover: 0 };
 let failures = 0, price = 1e-4, rugMode = 'ok', rpcMode = 'ok', walletMode = 'none', dexMode = 'ok', urlNow = `https://gmgn.ai/sol/token/${MINT}`;
 process.on('unhandledRejection', e => { failures++; console.log('UNHANDLED REJECTION', e); });
+const trace = [], tag = () => new Error().stack.split('\n').slice(1, 3).map(l => l.replace(/\(.*\)/, '').replace(/^.*?at\s*/, '').trim()).join(' < ');   // which code path wrote or removed a hold key
+const HOLD_KEY = /^(hold_|peak_|wallet_|sellnot_)/;
 const area = a => ({
   get: async k => (k == null ? { ...store[a] } : Object.fromEntries((Array.isArray(k) ? k : [k]).filter(x => x in store[a]).map(x => [x, structuredClone(store[a][x])]))),
   set: async o => {
     const changes = {};
     for (const k in o) { changes[k] = { oldValue: store[a][k], newValue: structuredClone(o[k]) }; store[a][k] = structuredClone(o[k]); }
+    if (a === 'local') for (const k in o) if (HOLD_KEY.test(k)) trace.push(['set', k, tag()]);
     if (a === 'local' && listeners.changed) listeners.changed(changes, 'local');   // Chrome fires onChanged for every write
   },
   remove: async ks => {
     const changes = {};
     for (const k of [].concat(ks)) { if (k in store[a]) changes[k] = { oldValue: store[a][k] }; delete store[a][k]; }
+    if (a === 'local') for (const k of [].concat(ks)) if (HOLD_KEY.test(String(k))) trace.push(['rm', k, tag()]);
     if (a === 'local' && listeners.changed && Object.keys(changes).length) listeners.changed(changes, 'local');
   }
 });
@@ -43,7 +47,7 @@ globalThis.fetch = async (url, opts = {}) => {
   url = String(url); const last = url.split('?')[0].split('/').pop();
   if (url.includes('model.json')) return json({}, false, 404);
   if (url.includes('api.mainnet-beta.solana.com')) {   // the Solana RPC: the wallet holds MINT only when walletMode is 'holding'
-    if (rpcMode === 'down') throw new Error('rpc unreachable');
+    if (rpcMode === 'down') throw Object.assign(new Error('rpc unreachable'), { status: 503 });   // a mock outage must not arm the real back-off, or later wallet steps abort silently
     const prog = JSON.parse(opts.body).params[1].programId, mine = prog === 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA' && walletMode === 'holding';
     return json({ jsonrpc: '2.0', id: 1, result: { value: mine ? [{ account: { data: { parsed: { info: { mint: MINT, tokenAmount: { uiAmount: 100000 } } } } } }] : [] } });
   }
@@ -77,14 +81,16 @@ globalThis.fetch = async (url, opts = {}) => {
 };
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const test = async (name, fn) => { try { await fn(); console.log('ok   ' + name); } catch (e) { failures++; console.log('FAIL ' + name + '\n     ' + (e.stack || e.message).split('\n').slice(0, 4).join('\n     ')); } };
+const dump = () => { if (!trace.length) return ''; const keys = Object.keys(store.local).filter(k => HOLD_KEY.test(k));
+  return '\n     trace: ' + trace.slice(-12).map(t => t.join(' ')).join(' | ') + '\n     keys: ' + keys.map(k => k + '=' + JSON.stringify(store.local[k]).slice(0, 60)).join(' '); };
+const test = async (name, fn) => { try { await fn(); console.log('ok   ' + name); } catch (e) { failures++; console.log('FAIL ' + name + '\n     ' + (e.stack || e.message).split('\n').slice(0, 4).join('\n     ') + dump()); } };
 const last = () => [...sent].reverse().find(m => m.type === 'SIGNAL_UPDATE')?.state;
 
 // 1500 stored learner samples from 30 older coins, so the worker refits on its first tick (the 1 s loop must keep running meanwhile)
 store.local.learn_samples = Array.from({ length: 1500 }, (_, i) => ({ m: 'S' + (i % 30), t: 1.8e9 + i * 60, f: Array.from({ length: 14 }, () => Math.random()),
   u: Math.random() < 0.3 ? 1 : 0, d: Math.random() < 0.3 ? 1 : 0, p: 0, r: 0 }));
 await import('../background.js');
-const port = { onMessage: { addListener() {} }, onDisconnect: { addListener() {} } };
+const port = { onMessage: { addListener() {} }, onDisconnect: { addListener(f) { globalThis.__disco = f; } } };   // the closing hook is kept so a test can close the panel
 listeners.connect(port);   // the side panel opens
 await sleep(3800);
 
@@ -167,6 +173,8 @@ await test('switching coins resets state (older page script message still works)
   assert.equal(last().status, 'nocoin');
 });
 
+__disco();   // close the panel: the 1 s loop stops, so the 60 s wallet clock can no longer fire between a test's own syncs and race them
+await sleep(200);
 await test('a held coin is checked while another coin is on screen: a hard stop notifies SELL, the panel keeps its coin', async () => {
   await LS.set({ ['hold_' + MINT]: { entryMc: price * 1e9 / 0.5, text: '2x', since: Date.now() - 120000 } });   // down 50%: past 1.5x the stop
   urlNow = `https://axiom.trade/meme/${PAIR}`; listeners.message({ type: 'PAGE', url: urlNow, dom: null }, { tab: { active: true } }, () => {}); await sleep(300);
