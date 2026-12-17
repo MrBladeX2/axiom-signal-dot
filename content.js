@@ -1,4 +1,4 @@
-// Axiom Signal Dot - content script (the "eyes"). It only reports the page address; it never changes the page.
+// MintPulse - content script (the "eyes"). It only reports the page address; it never changes the page.
 //
 // The extension reads the coin from the address bar (see sites.js), so this script has two small jobs:
 //  1. Tell the extension whenever the page address changes. These sites swap coins without reloading the page.

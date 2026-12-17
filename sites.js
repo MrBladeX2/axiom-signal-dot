@@ -1,4 +1,4 @@
-// Axiom Signal Dot - which trading sites it runs on, and how the coin is read from each page address.
+// MintPulse - which trading sites it runs on, and how the coin is read from each page address.
 // Pure functions: background.js uses them on the active tab's URL, test/sites.test.mjs checks them.
 // To add a site: add a line to SITES, add its address to manifest.json (host_permissions and content_scripts), and add a test.
 export const B58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;     // Solana addresses (mints and pair/pool accounts)

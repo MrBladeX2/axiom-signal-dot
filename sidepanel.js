@@ -1,4 +1,4 @@
-// Axiom Signal Dot v2 - side panel (the display). Renders whatever state the background worker sends.
+// MintPulse v3 - side panel (the display). Renders whatever state the background worker sends.
 import { loadCfg, usd, mcFmt } from './engine.js';
 import { OPEN, SITES, B58 } from './sites.js';
 import { LEARN } from './learn.js';
@@ -182,7 +182,7 @@ function setBusy(msg) {
 }
 $('expLearn').onclick = async () => {
   const { learn_samples = [], learn_pumps = [], journal = [] } = await chrome.storage.local.get(['learn_samples', 'learn_pumps', 'journal']);
-  const text = JSON.stringify({ kind: 'axiom-signal-dot-learn', at: Date.now(), samples: learn_samples, pumps: learn_pumps, journal });
+  const text = JSON.stringify({ kind: 'mintpulse-learn', at: Date.now(), samples: learn_samples, pumps: learn_pumps, journal });
   try { await navigator.clipboard.writeText(text); setBusy(`copied ${learn_samples.length} samples and ${journal.length} journal entries`); }
   catch (e) { setBusy('copy failed: ' + e.message); }
 };

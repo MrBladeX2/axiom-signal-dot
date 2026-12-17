@@ -1,4 +1,4 @@
-// Axiom Signal Dot v2.2 - service worker (the "brain").
+// MintPulse v3 - service worker (the "brain").
 // Polls DexScreener every second for price, plus GeckoTerminal trades (every few seconds), 1m candles and RugCheck on slower
 // clocks, runs the engine, and sends the result to the side panel. No trading, no wallet, no Simora access.
 // The pooled learner learns while the panel is open. While a coin is held, an alarm checks it in the background for SELL.

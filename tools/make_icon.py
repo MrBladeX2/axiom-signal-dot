@@ -2,7 +2,7 @@
 """Makes the notification icon (a 128 x 128 PNG: a green dot on dark) with the Python standard library only.
 
 Run:  python3 tools/make_icon.py icons/icon128.png     write the icon
-      python3 tools/make_icon.py --check FILE          FILE is a .png, or a .zip that must hold axiom-signal-dot/icons/icon128.png
+      python3 tools/make_icon.py --check FILE          FILE is a .png, or a .zip that must hold mintpulse/icons/icon128.png
       python3 tools/make_icon.py --selftest            checks that the generator's own output is a 128 px PNG
 
 zip.yml makes the icon before packing and checks the zip. The Make a zip page (zipper.html) draws the same icon in the browser,
@@ -12,7 +12,7 @@ import os, struct, sys, zipfile, zlib
 SIG = b"\x89PNG\r\n\x1a\n"
 SIZE = 128
 BG, FG = (13, 19, 31), (34, 211, 107)
-IN_ZIP = "axiom-signal-dot/icons/icon128.png"
+IN_ZIP = "mintpulse/icons/icon128.png"
 
 
 def chunk(kind, data):

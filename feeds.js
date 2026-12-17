@@ -1,4 +1,4 @@
-// Axiom Signal Dot v2 - data feeds. Every network call lives here.
+// MintPulse v3 - data feeds. Every network call lives here.
 // Each host has its own request budget and back-off, so a rate limit on one source (say GeckoTerminal)
 // never freezes the others. Public limits: DexScreener 300/min, GeckoTerminal 30/min, RugCheck 3/s keyless-friendly.
 const H = { dex: { cap: 270 }, gt: { cap: 26 }, rug: { cap: 20 }, rpc: { cap: 20 } };

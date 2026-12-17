@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Train the chart-forecast model for Axiom Signal Dot v2 on old Solana meme coin charts (GeckoTerminal public API).
+"""Train the chart-forecast model for MintPulse on old Solana meme coin charts (GeckoTerminal public API).
 
 Run:  pip install numpy requests  &&  python train.py        (about 10 minutes: the free API allows ~30 calls a minute)
 Options: --pools 150  --horizon 10  --cost 0.02  --step 2  --pools-file my_pools.txt  --out model.json

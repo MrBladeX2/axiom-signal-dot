@@ -1,4 +1,4 @@
-// Axiom Signal Dot v2 - signal engine.
+// MintPulse v3 - signal engine.
 // Pure functions only (no chrome.*, no fetch), so background.js and test/engine.test.mjs import the same code.
 // Advisory only: nothing here trades, signs, or touches Simora.
 

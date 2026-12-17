@@ -16,7 +16,7 @@
 </style>
 </head>
 <body>
-<h1>Axiom Signal Dot → zip</h1>
+<h1>MintPulse → zip</h1>
 <p id="sub">Reading the project files…</p>
 <button id="zip" disabled>Download the zip</button>
 <button id="pc" class="alt" disabled>Download one page for the PC</button>
@@ -64,7 +64,7 @@ function zip(list) {
   const u32 = (a, v, o) => { a[o] = v & 255; a[o + 1] = (v >>> 8) & 255; a[o + 2] = (v >>> 16) & 255; a[o + 3] = (v >>> 24) & 255; };
   for (const item of list) {
     const path = item[0], text = item[1];
-    const name = enc.encode('axiom-signal-dot/' + path), data = item[2] === 'b64' ? Uint8Array.from(atob(text), c => c.charCodeAt(0)) : enc.encode(text), crc = crc32(data);
+    const name = enc.encode('mintpulse/' + path), data = item[2] === 'b64' ? Uint8Array.from(atob(text), c => c.charCodeAt(0)) : enc.encode(text), crc = crc32(data);
     const lh = new Uint8Array(30 + name.length);
     u32(lh, 0x04034b50, 0); u16(lh, 20, 4); u16(lh, 0x0800, 6); u16(lh, 0, 8); u16(lh, 0, 10); u16(lh, 0x2821, 12);
     u32(lh, crc, 14); u32(lh, data.length, 18); u32(lh, data.length, 22); u16(lh, name.length, 26); u16(lh, 0, 28);
@@ -105,7 +105,7 @@ function pcPage() {
     '<h1>Signal Dot: download the zip</h1><p>Click the button, then unzip the file.</p><button id="b">Download zip</button>' +
     open + 'var FILES = ' + json + ';' + close +
     open + [crc32, zip, save].map(f => f.toString()).join('\n') + '\n' +
-    'document.getElementById("b").onclick = function () { save(zip(FILES), "axiom-signal-dot.zip"); };' + close;
+    'document.getElementById("b").onclick = function () { save(zip(FILES), "mintpulse.zip"); };' + close;
 }
 
 async function load() {
@@ -129,7 +129,7 @@ async function load() {
   $('pc').disabled = !files.length;
 }
 
-$('zip').onclick = () => { save(zip(files), 'axiom-signal-dot.zip'); $('sub').textContent = 'Zip sent to your downloads. Send that file to your PC.'; };
+$('zip').onclick = () => { save(zip(files), 'mintpulse.zip'); $('sub').textContent = 'Zip sent to your downloads. Send that file to your PC.'; };
 $('pc').onclick = () => { save(new Blob([pcPage()], { type: 'text/html' }), 'signal-dot-for-pc.html'); $('sub').textContent = 'Page sent to your downloads. Open it on your PC and click its button.'; };
 load();
 </script>

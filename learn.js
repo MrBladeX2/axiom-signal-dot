@@ -1,4 +1,4 @@
-// Axiom Signal Dot v2.2 - pooled learner, pump explanations and mistake review.
+// MintPulse v3 - pooled learner, pump explanations and mistake review.
 // Pure functions only (no chrome.*, no fetch): background.js and test/learn.test.mjs import the same code.
 // Price and volume only. What it finds are associations, not causes.
 import { dense, modelFeats, stopPctAt } from './engine.js';
@@ -235,7 +235,7 @@ export async function fitGate(samples, { pause = null, cost = LEARN.cost, H = LE
     wins.push(await winFit(w.train, w.test, H, cost, pause));
   }
   if (wins.length < 2) return no('Too few candles to hold out whole coins across at least two periods');
-  const c = combine(wins), sdv = LEARN.aucSe(c.aucUp);
+  const c = combine(wins), sdv = aucSe(c.aucUp);
   // The evaluation is the honest number; the panel shows it and the gate reads only it. Costs are in the evTop* figures.
   const st = { coins: c.coins, coinsPerWindow: Math.round(c.coins / c.wins), nTest: c.n, nWindows: c.wins, window: 'whole coins held out, ' + c.wins + ' walk-forward periods',
     baseUp: c.baseRateU, baseDown: c.baseRateD, testBaseDown: c.baseRateD, aucUp: c.aucUp, aucDown: c.aucDown, aucUpSd: sdv, aucDownSd: sdv,
@@ -264,7 +264,7 @@ export async function fitGate(samples, { pause = null, cost = LEARN.cost, H = LE
 // real concentration of stop-outs (not just a slightly better AUC) is what separates that structural artefact from skill.
 export function gateSide(side, st) {
   const up = side === 'up', a = up ? st.aucUp : st.aucDown, b = up ? st.baseUpAuc : st.baseDownAuc;
-  const sda = LEARN.aucSe(a), sdb = LEARN.aucSe(b), n = up ? st.nTopUp : st.nTopDown;
+  const sda = aucSe(a), sdb = aucSe(b), n = up ? st.nTopUp : st.nTopDown;
   if (!(n >= LEARN.minTop)) return false;
   if (!(a >= LEARN.minAuc)) return false;
   if (!(a - 2 * sda > Math.max(0.5, b + 2 * sdb))) return false;   // it must beat chance and the best single feature, with room to spare

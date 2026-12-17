@@ -13,12 +13,12 @@ jobs:
         run: python3 tools/make_icon.py icons/icon128.png
       - name: Pack the extension
         run: |
-          mkdir axiom-signal-dot
-          tar -c --exclude=.git --exclude=.github . | tar -x -C axiom-signal-dot
-          zip -r axiom-signal-dot.zip axiom-signal-dot
+          mkdir mintpulse
+          tar -c --exclude=.git --exclude=.github . | tar -x -C mintpulse
+          zip -r mintpulse.zip mintpulse
       - name: Check the icon is in the zip
-        run: python3 tools/make_icon.py --check axiom-signal-dot.zip
+        run: python3 tools/make_icon.py --check mintpulse.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: axiom-signal-dot
-          path: axiom-signal-dot.zip
+          name: mintpulse
+          path: mintpulse.zip
