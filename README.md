@@ -1,4 +1,4 @@
-# MintPulse v3.1
+# MintPulse v3.1.1
 
 A persistent side-panel dot for the coin you are viewing on **Axiom, GMGN, Terminal (Padre), Photon, BullX or DexScreener**: green BUY, red bearish SELL, amber WAIT / early WATCH, and position-aware HOLD / SELL / BUY MORE.
 It reads public market data only. No API key needed, no login, no wallet connection (an optional public address is read for balances only), no trades, and it never reads or touches any paper-trading extension (Simora included).
@@ -8,6 +8,13 @@ It reads public market data only. No API key needed, no login, no wallet connect
 2. `chrome://extensions` > **Developer mode** > **Load unpacked** (or the reload arrow if upgrading). Chrome 116 or newer.
 3. Open a coin on Axiom, click the toolbar icon. Your old settings carry over; new ones start at sensible defaults.
 4. **To move it to a PC:** open the panel and tap **Make a zip**. The page it opens reads these files and downloads `mintpulse.zip`; send that file to your PC, unzip it, and load the folder with **Load unpacked**. If your browser cannot save the zip there, the same page offers a single HTML file to open on the PC instead.
+
+## New in 3.1.1: holdings survive a price-feed miss, SELL notices survive a restart
+
+Two fixes in the background worker, both covered by the simulation tests:
+
+- **A missing price no longer drops your holdings.** The wallet check priced a token whose pool was missing from DexScreener (rate limit, outage, unindexed pool) at $0 and deleted its automatic hold and peak, switching off its exit alerts while the wallet provably still held it. It also forgot any manual dismissal during the outage, so the hold snapped back on when the price returned. Now an unpriced balance is uncounted but kept: the hold stays, the panel count does not claim it is verified, and a dismissal is not forgotten.
+- **A worker restart no longer replays a SELL notification.** Chrome restarts the background worker at will, and the "already notified" flag lived only in memory, so the same exit could notify you twice. The flag now lives in storage and is cleared only when the exit episode ends (HOLD or the shakeout BUY MORE); a confirming WATCH keeps it.
 
 ## New in 3.1: the trainer no longer counts noise
 
