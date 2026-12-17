@@ -3,6 +3,10 @@
 A persistent side-panel dot for the coin you are viewing on **Axiom, GMGN, Terminal (Padre), Photon, BullX or DexScreener**: green BUY, red bearish SELL, amber WAIT / early WATCH, and position-aware HOLD / SELL / BUY MORE.
 It reads public market data only. No API key needed, no login, no wallet connection (an optional public address is read for balances only), no trades, and it never reads or touches any paper-trading extension (Simora included).
 
+## Demo page: the engine in any browser (no install)
+
+`index.html` at the repo root runs the same `engine.js` and `feeds.js` the extension runs, on live DexScreener / GeckoTerminal / RugCheck data — enter any Solana mint or pair address, watch the signal, expand `Why`, and mark a fake holding to get the exit levels. It is for testing the signal logic without Chrome's extension plumbing (no notifications, wallet check or trained model). It is not part of the extension and loads no `chrome.*` APIs.
+
 ## Install or upgrade
 1. Replace the old folder's files with this folder (or load this one fresh). Chrome will ask you to approve the added sites (GMGN, Terminal, Photon, BullX, DexScreener); click Enable.
 2. `chrome://extensions` > **Developer mode** > **Load unpacked** (or the reload arrow if upgrading). Chrome 116 or newer.

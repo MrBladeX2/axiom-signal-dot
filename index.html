@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>MintPulse engine demo — live</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; padding: 12px 12px 32px; background: #101418; color: #e8edf2; font: 14px/1.45 -apple-system, system-ui, sans-serif; }
+  h1 { font-size: 15px; margin: 0 0 10px; color: #9fb2c3; font-weight: 600; }
+  .row { display: flex; gap: 8px; margin: 10px 0; }
+  input { flex: 1; min-width: 0; background: #1a212a; border: 1px solid #2c3945; color: #e8edf2; border-radius: 8px; padding: 9px 10px; font-size: 14px; }
+  button { background: #22d36b; border: 0; color: #06250f; font-weight: 700; border-radius: 8px; padding: 9px 16px; font-size: 14px; }
+  button.off { background: #ff4d4d; color: #2a0606; }
+  .dot-wrap { display: flex; align-items: center; gap: 10px; margin: 14px 0 2px; }
+  #dot { width: 18px; height: 18px; border-radius: 50%; background: #3a4653; flex: none; }
+  #sig { font-size: 22px; font-weight: 800; }
+  #score { color: #9fb2c3; font-variant-numeric: tabular-nums; }
+  #gate { color: #ffb629; font-size: 13px; min-height: 18px; }
+  #stale { color: #ff8c66; font-size: 13px; min-height: 18px; }
+  svg { width: 100%; height: 84px; background: #151b22; border-radius: 8px; margin: 6px 0; }
+  .card { background: #151b22; border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
+  .card b { color: #cfe0ee; font-size: 12px; letter-spacing: .04em; text-transform: uppercase; }
+  ul { margin: 6px 0 0; padding-left: 16px; }
+  li { margin: 3px 0; color: #c4d3e0; }
+  li i { color: #9fb2c3; font-style: normal; font-variant-numeric: tabular-nums; }
+  .feeds { display: flex; gap: 14px; color: #9fb2c3; font-size: 12px; margin-top: 4px; }
+  .feeds i { font-style: normal; }
+  #log div { font-variant-numeric: tabular-nums; color: #c4d3e0; border-top: 1px solid #1f2933; padding: 3px 0; }
+  footer { color: #6d7f90; font-size: 12px; margin-top: 16px; }
+  .grp { display: inline-block; min-width: 38px; font-size: 11px; color: #8fa2b4; }
+</style>
+</head>
+<body>
+<h1>MintPulse engine demo — the extension's real signal engine, on live public data</h1>
+<div class="row"><input id="mint" spellcheck="false" placeholder="Solana mint or pair address" value="DezXAZ8z7PnZwddgLPXbWBEHdBfgBuCLLVNRwLzTcnj"><button id="go">Load</button></div>
+<div class="dot-wrap"><span id="dot"></span><span id="sig">—</span><span id="score"></span></div>
+<div id="gate"></div><div id="stale"></div>
+<svg id="chart" viewBox="0 0 300 84" preserveAspectRatio="none"></svg>
+<div id="plan"></div>
+<div class="card" id="whyCard"><b>Why</b><ul id="why"></ul></div>
+<div class="card"><b>Holding</b>
+  <div class="row" style="margin:8px 0 0"><button id="holdBtn">I hold this</button><input id="buyMc" placeholder="your buy market cap, e.g. 45k or 1.2m"></div>
+  <div id="levels"></div>
+</div>
+<div class="card"><b>Signals this session</b><div id="log"></div></div>
+<div class="feeds" id="feeds"></div>
+<footer>Advisory only: no trading, no notifications, no wallet check here — this page runs the same <code>engine.js</code> and <code>feeds.js</code> the extension runs, on live DexScreener / GeckoTerminal / RugCheck data. The trained model is not loaded, so the model group stays empty. Signals are not guaranteed profitable.</footer>
+<script type="module">
+import { evaluate, holdEval, settleBuy, loadCfg, mergeTrades, mcFmt } from './engine.js';
+import * as F from './feeds.js';
+
+const cfg = loadCfg({});
+const $ = id => document.getElementById(id);
+let tape = null, pair = null, mint = null, hold = null, peak = 0, holdMem = {}, buyMem = {}, sig = null, price = 0, live = false;
+const due = {};
+const slow = (name, every, fn) => { const now = Date.now(); if (now < (due[name] || 0)) return; due[name] = now + every; fn().catch(() => {}); };
+const parseMc = v => { const m = String(v || '').trim().match(/^([\d.]+)\s*(k|m|b)?$/i); if (!m) return null; const x = +m[1]; const u = (m[2] || '').toLowerCase(); return u ? x * { k: 1e3, m: 1e6, b: 1e9 }[u] : x; };
+
+async function load(addr) {
+  addr = String(addr || '').trim();
+  if (!addr) return;
+  live = false; sig = null;
+  $('sig').textContent = 'loading…'; $('dot').style.background = '#3a4653';
+  const { best } = await F.discover(addr).catch(() => ({}));
+  if (!best) { $('gate').textContent = 'No pool found for that address.'; return; }
+  pair = best.pairAddress; mint = addr;
+  tape = { mint, base: best.baseToken?.address || addr, pair, ticks: [], trades: [], candles: [], liqs: [], rug: null, model: null,
+    tradesAt: 0, okAt: 0, priceChangedAt: 0, lastPrice: 0, gap: 0, sig: null, mem: { buy: {}, hold: {} } };
+  hold = null; peak = 0; holdMem = {}; buyMem = {}; price = 0; $('log').innerHTML = ''; $('levels').innerHTML = '';
+  live = true; loop();
+}
+
+async function loop() {   // mirrors the extension's one-second tick: price every second, trades / candles / rug on slower clocks
+  if (!live || !pair) return;
+  const now = Date.now();
+  try {
+    const raw = await F.dexPair(pair);
+    if (!raw) throw new Error('DexScreener returned nothing');
+    const d = F.parse(raw);
+    if (d.price !== tape.lastPrice) { tape.lastPrice = d.price; tape.priceChangedAt = now; }
+    price = d.price;
+    const lt = tape.ticks[tape.ticks.length - 1];
+    if (!lt || lt[1] !== d.price || now - lt[0] >= 4000) { tape.ticks.push([now, d.price]); if (tape.ticks.length > 900) tape.ticks.splice(0, tape.ticks.length - 900); }
+    const ll = tape.liqs[tape.liqs.length - 1];
+    if (!ll || now - ll[0] >= 5000) { tape.liqs.push([now, d.liq]); if (tape.liqs.length > 180) tape.liqs.shift(); }
+    tape.okAt = now;
+    slow('trades', 8000, async () => { const m = mergeTrades(tape.trades, F.parseTrades(await F.gtTrades(pair), tape.base)); tape.trades = m.buf; tape.tradesAt = Date.now(); if (m.gap) tape.gap = Date.now(); });
+    slow('candles', 30000, async () => { tape.candles = (await F.gtCandles(pair, tape.candles.length ? 200 : 1000)).slice(-120); });
+    slow('rug', 120000, async () => { tape.rug = (await F.rugReport(tape.base, '')) || tape.rug; });
+    slow('pool', 20000, async () => { const { best } = await F.discover(mint); if (best && best.pairAddress !== pair && (best.liquidity?.usd || 0) > 1.5 * (tape.liqs[0]?.[1] || 0)) { pair = best.pairAddress; tape.base = best.baseToken?.address || tape.base; tape.trades = []; tape.candles = []; tape.liqs = []; } });
+
+    const b = evaluate(tape, d, cfg, now);
+    let signal, reasons, holdInfo = null, levels = null;
+    if (hold) {
+      const h = holdEval(b, d, hold, peak, cfg, now, holdMem);
+      if (h.hold.peak > peak) peak = h.hold.peak;
+      signal = h.signal; reasons = h.reasons; holdInfo = h.hold; levels = h.levels;
+    } else {
+      const s = settleBuy(b, cfg, now, buyMem);
+      signal = s.signal; reasons = [...(s.note ? [{ txt: s.note }] : []), ...(b.gate ? [{ txt: b.gate }] : []), ...b.why.slice(0, 8)];
+    }
+    if (signal !== sig) { logRow(signal, d.price); sig = signal; }
+    paint(d, b, signal, reasons, holdInfo, levels, now);
+  } catch (e) {
+    $('stale').textContent = 'Feed problem — keeping the last reading (' + (e.message || e) + ')';
+  } finally {
+    setTimeout(loop, Math.max(0, 1000 - (Date.now() - now)));
+  }
+}
+
+const COL = { BUY: '#22d36b', 'BUY MORE': '#22d36b', HOLD: '#22d36b', SELL: '#ff4d4d', WATCH: '#ffb629', WAIT: '#ffb629' };
+function paint(d, b, signal, reasons, holdInfo, levels, now) {
+  $('dot').style.background = COL[signal] || '#3a4653';
+  $('sig').textContent = signal + (hold ? ' · holding' : '') + ' · ' + d.symbol;
+  $('sig').style.color = COL[signal] || '#e8edf2';
+  $('score').textContent = 'score ' + b.score + ' / ' + b.thr + (holdInfo && holdInfo.pnl != null ? (' · P/L ' + (holdInfo.pnl >= 0 ? '+' : '') + holdInfo.pnl.toFixed(0) + '%') : '') + ' · liq ' + mcFmt(d.liq) + ' · mc ' + mcFmt(d.mc || 0);
+  $('gate').textContent = reasons.find(r => /Confirming|held back|Held back|not confirmed|only one/.test(r.txt))?.txt || '';
+  $('stale').textContent = now - tape.priceChangedAt > 30000 ? 'price feed quiet for ' + Math.round((now - tape.priceChangedAt) / 1000) + 's' : '';
+  const p = b.chart?.p || [];
+  if (p.length > 2) {
+    const hi = Math.max(...p), lo = Math.min(...p), sp = v => 78 - (v - lo) / (hi - lo || 1) * 70;
+    $('chart').innerHTML = `<polyline points="${p.map((v, i) => (i / (p.length - 1) * 298 + 1).toFixed(1) + ',' + sp(v).toFixed(1)).join(' ')}" fill="none" stroke="${COL[signal] || '#8fa2b4'}" stroke-width="1.6"/>`;
+  }
+  $('plan').innerHTML = b.plan ? `<div class="card"><b>Entry plan</b><ul>
+    <li>Entry at ${mcFmt(b.plan.entryMc)} · stop ${b.plan.stopPct.toFixed(0)}% → ${mcFmt(b.plan.stopMc)}</li>
+    <li>Target 1 ${mcFmt(b.plan.tp1Mc)} (+${b.plan.tp1Pct.toFixed(0)}%) · target 2 ${mcFmt(b.plan.tp2Mc)} (+${b.plan.tp2Pct.toFixed(0)}%)</li>
+    <li>Your $${cfg.posUsd} would move the price ~${(b.plan.impactPct ?? 0).toFixed(1)}% each way</li></ul></div>` : '';
+  $('why').innerHTML = reasons.slice(0, 9).map(r => `<li><span class="grp">${r.g || 'exit'}</span><i>${r.pts > 0 ? '+' : ''}${r.pts ?? ''}</i> ${r.txt}</li>`).join('');
+  $('levels').innerHTML = hold ? (levels ? `<ul style="margin-top:8px">
+    <li>Stop <i>${levels.mc.stop ? mcFmt(levels.mc.stop) : '—'}</i> · trail <i>${levels.mc.trail ? mcFmt(levels.mc.trail) : 'off'}</i> · break-even <i>${levels.mc.be ? mcFmt(levels.mc.be) : '—'}</i></li>
+    <li>Peak ${mcFmt(holdInfo.peak)} · drawdown from peak ${(holdInfo.fromPeak ?? 0).toFixed(0)}% · exit cost ~${holdInfo.exitImp == null ? '?' : holdInfo.exitImp.toFixed(1)}% of size</li>
+    ${holdInfo.entry == null ? '<li>Type the market cap you bought at to get P/L and stops</li>' : ''}</ul>` : '')
+    : '<div style="color:#6d7f90;font-size:12px;margin-top:6px">Tap the button and enter your buy market cap to get exit levels.</div>';
+  const h = F.health(), age = k => h[k].okAt ? Math.round((now - h[k].okAt) / 1000) + 's' : '—';
+  $('feeds').innerHTML = ['dex', 'gt', 'rug'].map(k => `<i>${k} ${h[k].err ? '✕' : '●'} ${age(k)}${h[k].lat ? ' · ' + h[k].lat + 'ms' : ''}</i>`).join('');
+}
+function logRow(signal, p) {
+  const t = new Date().toLocaleTimeString();
+  const row = document.createElement('div');
+  row.innerHTML = `${t} <b style="color:${COL[signal] || '#e8edf2'}">${signal}</b> @ $${p ? p.toPrecision(6) : '—'}`;
+  const box = $('log'); box.prepend(row); while (box.children.length > 30) box.lastChild.remove();
+}
+$('go').onclick = () => load($('mint').value);
+$('holdBtn').onclick = () => {
+  if (hold) { hold = null; peak = 0; holdMem = {}; $('buyMc').value = ''; $('holdBtn').textContent = 'I hold this'; $('holdBtn').classList.remove('off'); }
+  else { hold = { entryMc: parseMc($('buyMc').value), text: $('buyMc').value.trim(), since: Date.now() }; holdMem = {}; $('holdBtn').textContent = 'Not holding'; $('holdBtn').classList.add('off'); }
+};
+load($('mint').value);
+</script>
+</body>
+</html>
