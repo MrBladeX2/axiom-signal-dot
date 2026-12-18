@@ -78,7 +78,7 @@ globalThis.fetch = async (url, opts = {}) => {
   }
   if (url.includes('/new_pools')) { calls.newpools++; return json({ data: [{ id: 'solana_' + PAIR, type: 'pool', attributes: { address: PAIR, name: 'SIM / SOL', pool_created_at: '2026-12-09T00:10:00Z', reserve_in_usd: '42000',
     fdv_usd: '9', transactions: { m5: { buys: 3, sells: 1 } }, volume_usd: { m5: '500' }, price_change_percentage: { m5: '1' } },
-    relationships: { base_token: { data: { id: 'solana_' + MINT } }, dex: { data: { id: 'pumpswap' } } } }] });
+    relationships: { base_token: { data: { id: 'solana_' + MINT } }, dex: { data: { id: 'pumpswap' } } } }] }); }
   throw new Error('unexpected url ' + url);
 };
 
