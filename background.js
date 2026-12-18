@@ -369,9 +369,9 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   else if (m.type === 'COIN_DETECTED' && sender.tab?.active) setMint(m.mint);   // older page script
   else if (m.type === 'GET_STATE') { getState().then(reply); return true; }
   else if (m.type === 'REFRESH_NOW') { if (T) T.due = {}; tick(); }
-  else if (m.type === 'NEW_PAIRS_NOW') {   // Refresh on the pair watcher: do not wait for the minute. One check at a time, and no second call behind it
+  else if (m.type === 'NEW_PAIRS_NOW') {   // Refresh on the pair watcher: do not wait for the minute. One check at a time: one already running IS the refresh
     const c = (clocks.newpairs ??= { due: 0, busy: false });
-    if (c.busy) reply({ ok: false, why: 'a check is already running' });
+    if (c.busy) reply({ ok: true, running: true });   // a fetch is already out (the clock's or an earlier tap): it writes the fresh list in a moment
     else { c.busy = true; watchNewPairs().then(n => reply({ ok: true, n }), e => reply({ ok: false, why: e?.message || '' })).finally(() => { c.busy = false; }); }
     return true;
   }

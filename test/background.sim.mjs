@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 
 const MINT = 'DAauoRhXGTdPEQZvimj81ahwMT54i4QsCXX6aR7fZDWr', PAIR = 'A13BWj1t5TfDhmactFFKkBA7cmRUf9ryHbTHzUMJiUdb', WALLET = '9BB6NFEcjBCtnNLFko2FqVQBq8HHM13kCyYcdQbgpump';
-const sent = [], notes = [], listeners = {}, store = { local: {}, session: {} }, calls = { dexPair: 0, trades: 0, candles: 0, rug: 0, info: 0, discover: 0 };
+const sent = [], notes = [], listeners = {}, store = { local: {}, session: {} }, calls = { dexPair: 0, trades: 0, candles: 0, rug: 0, info: 0, discover: 0, newpools: 0 };
 let failures = 0, price = 1e-4, rugMode = 'ok', rpcMode = 'ok', walletMode = 'none', dexMode = 'ok', urlNow = `https://gmgn.ai/sol/token/${MINT}`;
 process.on('unhandledRejection', e => { failures++; console.log('UNHANDLED REJECTION', e); });
 const trace = [], tag = () => new Error().stack.split('\n').slice(1, 3).map(l => l.replace(/\(.*\)/, '').replace(/^.*?at\s*/, '').trim()).join(' < ');   // which code path wrote or removed a hold key
@@ -76,7 +76,7 @@ globalThis.fetch = async (url, opts = {}) => {
     calls.rug++; if (rugMode === 'down') return json({}, false, 503);
     return json({ score_normalised: 12, risks: [{ name: 'Mutable metadata', level: 'warn' }], lpLockedPct: 100 });
   }
-  if (url.includes('/new_pools')) return json({ data: [{ id: 'solana_' + PAIR, type: 'pool', attributes: { address: PAIR, name: 'SIM / SOL', pool_created_at: '2026-12-09T00:10:00Z', reserve_in_usd: '42000',
+  if (url.includes('/new_pools')) { calls.newpools++; return json({ data: [{ id: 'solana_' + PAIR, type: 'pool', attributes: { address: PAIR, name: 'SIM / SOL', pool_created_at: '2026-12-09T00:10:00Z', reserve_in_usd: '42000',
     fdv_usd: '9', transactions: { m5: { buys: 3, sells: 1 } }, volume_usd: { m5: '500' }, price_change_percentage: { m5: '1' } },
     relationships: { base_token: { data: { id: 'solana_' + MINT } }, dex: { data: { id: 'pumpswap' } } } }] });
   throw new Error('unexpected url ' + url);
@@ -121,13 +121,14 @@ await test('Refresh on the pair watcher fetches the pools now, without waiting f
   assert.ok(store.local.new_pairs.at > before, 'new_pairs was not rewritten');
   assert.equal(store.local.new_pairs.list[0].base, MINT);
 });
-await test('a second Refresh while one is still running is declined, not sent twice', async () => {
+await test('a second Refresh while one is still running rides the same fetch instead of erroring', async () => {
+  const before = calls.newpools;
   const a = new Promise(res => listeners.message({ type: 'NEW_PAIRS_NOW' }, {}, res));
   const b = new Promise(res => listeners.message({ type: 'NEW_PAIRS_NOW' }, {}, res));
   const [r1, r2] = await Promise.all([a, b]);
   assert.deepEqual(r1, { ok: true, n: 1 }, JSON.stringify(r1));
-  assert.equal(r2.ok, false, 'the second refresh was not declined: ' + JSON.stringify(r2));
-  assert.match(r2.why, /already running/);
+  assert.deepEqual(r2, { ok: true, running: true }, JSON.stringify(r2));
+  assert.equal(calls.newpools, before + 1, 'two taps must fetch once, saw ' + calls.newpools);
 });
 await test('order flow, risk and holders reach the panel', () => {
   const s = last(); assert.ok(s.flow && s.flow.on && s.flow.f60.n > 20, 'flow ' + JSON.stringify(s.flow && s.flow.f60?.n));
