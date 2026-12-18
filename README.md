@@ -18,7 +18,7 @@ It reads public market data only. No API key needed, no login, no wallet connect
 The **New Solana pairs** card now has a **Refresh** button. It asks the worker for GeckoTerminal's newest Solana pools right away — the same single call the watcher makes every minute — instead of waiting for the next minute. While the call is out the button reads "Refreshing..."; the card keeps its last list and says why if the call fails.
 
 - The card no longer hides before the first list arrives: it says "Loading the newest pairs...", and "No new pairs came back." when GeckoTerminal answers with no rows.
-- A Refresh is one call from the same 30-a-minute GeckoTerminal budget the trades and candles share; if that budget is spent, the card says so.
+- A Refresh is one call from the GeckoTerminal budget the trades and candles share (26 a minute in code, against the API's public 30); if that budget is spent, the card says so.
 - No change to signals, thresholds or the learner.
 
 ## New in 3.1.2: the wallet check halves its RPC calls
