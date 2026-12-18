@@ -114,6 +114,13 @@ await test('the pair watcher stores the newest pools for the panel', () => {
   const np = store.local.new_pairs; assert.ok(np && np.list.length === 1, 'no new pairs stored');
   assert.equal(np.list[0].base, MINT); assert.equal(np.list[0].liq, 42000);
 });
+await test('Refresh on the pair watcher fetches the pools now, without waiting for the minute', async () => {
+  const before = store.local.new_pairs.at; await sleep(5);
+  const r = await new Promise(res => listeners.message({ type: 'NEW_PAIRS_NOW' }, {}, res));
+  assert.deepEqual(r, { ok: true, n: 1 }, 'refresh reply ' + JSON.stringify(r));
+  assert.ok(store.local.new_pairs.at > before, 'new_pairs was not rewritten');
+  assert.equal(store.local.new_pairs.list[0].base, MINT);
+});
 await test('order flow, risk and holders reach the panel', () => {
   const s = last(); assert.ok(s.flow && s.flow.on && s.flow.f60.n > 20, 'flow ' + JSON.stringify(s.flow && s.flow.f60?.n));
   assert.equal(s.risk.level, 'good'); assert.equal(s.holders.top10, 31.5); assert.ok(s.reasons.length > 0); assert.equal(s.dq, 'full');

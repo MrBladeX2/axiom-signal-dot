@@ -151,6 +151,7 @@ async function resolveJournal(tape, d) {   // price the open follow-ups: the coi
 async function watchNewPairs() {
   const list = await F.newPools();
   await chrome.storage.local.set({ new_pairs: { at: Date.now(), list } });
+  return list.length;
 }
 
 // ---------- holding alerts with the panel closed ----------
@@ -367,6 +368,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   else if (m.type === 'COIN_DETECTED' && sender.tab?.active) setMint(m.mint);   // older page script
   else if (m.type === 'GET_STATE') { getState().then(reply); return true; }
   else if (m.type === 'REFRESH_NOW') { if (T) T.due = {}; tick(); }
+  else if (m.type === 'NEW_PAIRS_NOW') { watchNewPairs().then(n => reply({ ok: true, n }), e => reply({ ok: false, why: e?.message || '' })); return true; }   // Refresh on the pair watcher: do not wait for the minute
 });
 chrome.alarms.onAlarm.addListener(a => { if (a.name === 'hold') checkHeld(); });
 syncAlarm();   // a hold saved before this update, or after a worker restart, still gets its background check

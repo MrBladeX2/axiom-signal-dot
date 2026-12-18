@@ -1,4 +1,4 @@
-# MintPulse v3.1.2
+# MintPulse v3.2
 
 A persistent side-panel dot for the coin you are viewing on **Axiom, GMGN, Terminal (Padre), Photon, BullX or DexScreener**: green BUY, red bearish SELL, amber WAIT / early WATCH, and position-aware HOLD / SELL / BUY MORE.
 It reads public market data only. No API key needed, no login, no wallet connection (an optional public address is read for balances only), no trades, and it never reads or touches any paper-trading extension (Simora included).
@@ -12,6 +12,14 @@ It reads public market data only. No API key needed, no login, no wallet connect
 2. `chrome://extensions` > **Developer mode** > **Load unpacked** (or the reload arrow if upgrading). Chrome 116 or newer.
 3. Open a coin on Axiom, click the toolbar icon. Your old settings carry over; new ones start at sensible defaults.
 4. **To move it to a PC:** open the panel and tap **Make a zip**. The page it opens reads these files and downloads `mintpulse.zip`; send that file to your PC, unzip it, and load the folder with **Load unpacked**. If your browser cannot save the zip there, the same page offers a single HTML file to open on the PC instead.
+
+## New in 3.2: a Refresh button on the pair watcher
+
+The **New Solana pairs** card now has a **Refresh** button. It asks the worker for GeckoTerminal's newest Solana pools right away — the same single call the watcher makes every minute — instead of waiting for the next minute. While the call is out the button reads "Refreshing..."; the card keeps its last list and says why if the call fails.
+
+- The card no longer hides before the first list arrives: it says "Loading the newest pairs...", and "No new pairs came back." when GeckoTerminal answers with no rows.
+- A Refresh is one call from the same 30-a-minute GeckoTerminal budget the trades and candles share; if that budget is spent, the card says so.
+- No change to signals, thresholds or the learner.
 
 ## New in 3.1.2: the wallet check halves its RPC calls
 

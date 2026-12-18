@@ -217,18 +217,34 @@ function renderMistakes() {
 }
 function showLearn(v) { learn = v || null; renderLearn(); renderPumps(); renderMistakes(); }
 
-// Pair watcher: background.js writes the newest Solana pools to storage about once a minute while the panel is open.
+// Pair watcher: background.js writes the newest Solana pools to storage about once a minute while the panel is open. Refresh asks for them now.
+let pairsAt = null, pairsBusy = false, pairsNote = '';
 function renderNewPairs(v) {
-  const c = $('newPairs'); c.replaceChildren(); c.hidden = !v?.list?.length; if (c.hidden) return;
-  c.append(el('p', '', 'New Solana pairs'));
-  c.append(el('p', 'mute', `Newest first. Updated ${age((Date.now() - v.at) / 60000)} ago.`));
-  for (const p of v.list.slice(0, 10)) {
+  if (v) { pairsAt = v; pairsNote = ''; }
+  const c = $('newPairs'); c.replaceChildren(); c.hidden = false;
+  const head = el('div', 'row'), btn = el('button', '', pairsBusy ? 'Refreshing...' : 'Refresh');
+  btn.disabled = pairsBusy; btn.onclick = refreshNewPairs;
+  head.append(el('span', '', 'New Solana pairs'), btn); c.append(head);
+  if (pairsNote) c.append(el('p', 'mute', pairsNote));
+  const list = pairsAt?.list?.length ? pairsAt.list : null;
+  if (!list) { c.append(el('p', 'mute', pairsAt ? 'No new pairs came back.' : 'Loading the newest pairs...')); return; }
+  c.append(el('p', 'mute', `Newest first. Updated ${age((Date.now() - pairsAt.at) / 60000)} ago.`));
+  for (const p of list.slice(0, 10)) {
     const row = el('div', 'kv'), open = el('button', '', `${usd(p.liq)} liquidity, ${p.buys}/${p.sells} buys/sells 5m. Open`);
     open.onclick = () => chrome.tabs.create({ url: (OPEN[cfg.openOn] || OPEN.axiom)(p.pair, p.base) });
     row.append(el('span', '', `${p.name.split(' / ')[0] || '?'}, ${p.created ? age((Date.now() - p.created) / 60000) + ' old' : 'age unknown'}`), open);
     c.append(row);
   }
   c.append(el('p', 'mute', 'Open loads the pair on ' + (SITES.find(s => s.id === cfg.openOn)?.name || 'Axiom') + '; the dot then follows it.'));
+}
+async function refreshNewPairs() {
+  if (pairsBusy) return;
+  pairsBusy = true; pairsNote = ''; renderNewPairs();
+  try {
+    const r = await chrome.runtime.sendMessage({ type: 'NEW_PAIRS_NOW' });
+    if (!r?.ok) pairsNote = 'Could not refresh now' + (r?.why ? ': ' + r.why : '') + '.';
+  } catch (e) { pairsNote = 'Could not refresh now.'; }
+  pairsBusy = false; renderNewPairs();
 }
 
 // Sound: a rising two-tone on BUY, a three-tone on SELL while holding. Browsers only allow audio after you have clicked in the panel once.
