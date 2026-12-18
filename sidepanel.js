@@ -227,7 +227,7 @@ function renderNewPairs(v) {
   head.append(el('span', '', 'New Solana pairs'), btn); c.append(head);
   if (pairsNote) c.append(el('p', 'mute', pairsNote));
   const list = pairsAt?.list?.length ? pairsAt.list : null;
-  if (!list) { c.append(el('p', 'mute', pairsAt ? 'No new pairs came back.' : 'Loading the newest pairs...')); return; }
+  if (!list) { if (!pairsNote) c.append(el('p', 'mute', pairsAt ? 'No new pairs came back.' : 'Loading the newest pairs...')); return; }
   c.append(el('p', 'mute', `Newest first. Updated ${age((Date.now() - pairsAt.at) / 60000)} ago.`));
   for (const p of list.slice(0, 10)) {
     const row = el('div', 'kv'), open = el('button', '', `${usd(p.liq)} liquidity, ${p.buys}/${p.sells} buys/sells 5m. Open`);

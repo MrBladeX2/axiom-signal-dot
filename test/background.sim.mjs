@@ -121,6 +121,14 @@ await test('Refresh on the pair watcher fetches the pools now, without waiting f
   assert.ok(store.local.new_pairs.at > before, 'new_pairs was not rewritten');
   assert.equal(store.local.new_pairs.list[0].base, MINT);
 });
+await test('a second Refresh while one is still running is declined, not sent twice', async () => {
+  const a = new Promise(res => listeners.message({ type: 'NEW_PAIRS_NOW' }, {}, res));
+  const b = new Promise(res => listeners.message({ type: 'NEW_PAIRS_NOW' }, {}, res));
+  const [r1, r2] = await Promise.all([a, b]);
+  assert.deepEqual(r1, { ok: true, n: 1 }, JSON.stringify(r1));
+  assert.equal(r2.ok, false, 'the second refresh was not declined: ' + JSON.stringify(r2));
+  assert.match(r2.why, /already running/);
+});
 await test('order flow, risk and holders reach the panel', () => {
   const s = last(); assert.ok(s.flow && s.flow.on && s.flow.f60.n > 20, 'flow ' + JSON.stringify(s.flow && s.flow.f60?.n));
   assert.equal(s.risk.level, 'good'); assert.equal(s.holders.top10, 31.5); assert.ok(s.reasons.length > 0); assert.equal(s.dq, 'full');
