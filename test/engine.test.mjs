@@ -246,7 +246,9 @@ test('paper autopilot: when a paper trade may open, and the close maths', () => 
   assert.equal(paperShouldOpen('M', book, null, 'BUY', cfgA, NOW + 60000 + 10 * 60000 + 1), true, 'cooldown expires');
   assert.equal(paperShouldOpen('M2', book, null, 'BUY', cfgA, NOW + 120000), true, 'another coin is not in cooldown');
   const st = paperStats(book);
-  assert.equal(st.n, 1); assert.equal(st.winRate, 1); assert.equal(st.avgNet, 9); assert.equal(st.totalNet, 9); assert.equal(st.open, 0);
+  assert.equal(st.n, 1); assert.equal(st.winRate, 1); assert.equal(st.open, 0);
+  assert.ok(Math.abs(st.avgNet - 9) < 1e-9, 'avgNet ' + st.avgNet);
+  assert.ok(Math.abs(st.totalNet - 9) < 1e-9, 'totalNet ' + st.totalNet);
 });
 test('no trade feed: falls back to DexScreener counts, still works, data quality drops', () => {
   const m = market(UP); m.tape.trades = []; m.tape.tradesAt = 0;
