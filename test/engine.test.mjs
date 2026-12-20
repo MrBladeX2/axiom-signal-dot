@@ -238,7 +238,9 @@ test('paper autopilot: when a paper trade may open, and the close maths', () => 
   assert.equal(book.length, 1); assert.equal(book[0].close, null);
   assert.equal(paperShouldOpen('M2', book, null, 'BUY', cfgA, NOW + 1000), false, 'one open paper trade at a time');
   const t = paperClose(book, 'M', 110, 1, NOW + 60000);
-  assert.ok(t, 'the open trade did not close'); assert.equal(t.pnl, 10); assert.equal(t.net, 9, 'net subtracts the exit impact');
+  assert.ok(t, 'the open trade did not close');
+  assert.ok(Math.abs(t.pnl - 10) < 1e-9, 'pnl ' + t.pnl);
+  assert.ok(Math.abs(t.net - 9) < 1e-9, 'net subtracts the exit impact: ' + t.net);
   assert.equal(paperClose(book, 'M2', 120, 0, NOW), null, 'nothing open for M2');
   assert.equal(paperShouldOpen('M', book, null, 'BUY', cfgA, NOW + 120000), false, 'cooldown after a close');
   assert.equal(paperShouldOpen('M', book, null, 'BUY', cfgA, NOW + 60000 + 10 * 60000 + 1), true, 'cooldown expires');
