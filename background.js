@@ -2,13 +2,15 @@
 // Polls DexScreener every second for price, plus GeckoTerminal trades (every few seconds), 1m candles and RugCheck on slower
 // clocks, runs the engine, and sends the result to the side panel. No trading, no wallet, no Simora access.
 // The pooled learner learns while the panel is open. While a coin is held, an alarm checks it in the background for SELL.
-import { loadCfg, evaluate, holdEval, settleBuy, mergeTrades, modelPredict, jAdd, jDue, jResolve, jStats, trackAfter } from './engine.js';
+import { loadCfg, evaluate, holdEval, settleBuy, mergeTrades, modelPredict, jAdd, jDue, jResolve, jStats, trackAfter, paperShouldOpen, paperRecordOpen, paperClose } from './engine.js';
 import { LEARN, labelCoin, closed, snapshot, addRows, fitGate, pickModel, pumpExplain, mistakeCard, coinQuality, saveLearned } from './learn.js';
 import * as F from './feeds.js';
 import { siteOf, coinFromUrl, B58 } from './sites.js';
 
 const ports = new Set();                 // open side panels (a long-lived port keeps the worker alive)
 let timer = null, busy = false, cfg = loadCfg({}), cfgLoaded = false, S = { status: 'nocoin' }, T = null, J = null, model, persistAt = 0, lastBadge;
+const activeTabId = { id: null };        // the tab the panel is following, for the page price tap
+let lastTickAt = 0;                      // when the last 1 s loop ran, to bound the extra passes a page tick may ask for
 const holdCache = {}, peakCache = {};    // hold records and peaks kept in memory; storage.onChanged keeps them current
 
 async function ensureCfg() { if (!cfgLoaded) { cfg = loadCfg((await chrome.storage.local.get('cfg')).cfg); cfgLoaded = true; } return cfg; }
@@ -30,7 +32,7 @@ function badge(sig) {
 }
 
 // ---------- per-coin data held in memory ----------
-const newTape = mint => ({ mint, pair: null, base: mint, ticks: [], trades: [], candles: [], liqs: [], rug: null, holders: null, model: null, learned: false,
+const newTape = mint => ({ mint, pair: null, base: mint, ticks: [], pageTicks: [], trades: [], candles: [], liqs: [], rug: null, holders: null, model: null, learned: false,
   tradesAt: 0, okAt: 0, priceChangedAt: 0, lastPrice: 0, lastLiq: 0, gap: 0, sig: null, mem: { buy: {}, hold: {} }, watchSell: null, due: {}, run: {} });
 const tapeFor = mint => (T && T.mint === mint ? T : (T = newTape(mint)));
 function maybe(tape, name, every, fn) {   // run a slow task on its own clock, never two at once, never blocking the 1 s price loop
@@ -129,6 +131,11 @@ async function refitLearn() {   // every 5 minutes, and only if 100 or more samp
 
 // ---------- signal journal ----------
 async function jLoad() { if (!J) J = (await chrome.storage.local.get('journal')).journal || []; return J; }
+
+// ---------- paper autopilot: the extension's own paper book (see engine.js for the rules) ----------
+let P = null;   // the book; the open trade lives in it as close:null and as a hold marked paper:true
+async function ensurePaper() { if (P === null) P = (await chrome.storage.local.get('paper_trades')).paper_trades || []; return P; }
+const savePaper = () => chrome.storage.local.set({ paper_trades: P }).catch(() => {});
 const jSave = () => chrome.storage.local.set({ journal: J }).catch(() => {});
 async function logSignal(kind, tape, d, base) {
   const list = await jLoad(), now = Date.now();
@@ -221,8 +228,14 @@ async function checkOffScreen(key) {
   const base = { hard: false, score: 0, why: [], flow: { haveFlow: false }, ind: {} };
   const prevPeak = await peakOf(key), h = holdEval(base, d, hold, prevPeak, cfg, now, mem);
   if (h.hold.peak > prevPeak) { peakCache[key] = h.hold.peak; chrome.storage.local.set({ ['peak_' + key]: h.hold.peak }).catch(() => {}); }
+  const paperGone = !!(hold.paper && h.signal === 'SELL');
+  if (paperGone) {   // a paper position closes off screen too, then the hold is freed
+    await ensurePaper(); paperClose(P, key, d.mc, h.hold.exitImp, now); await savePaper();
+    holdCache[key] = null;
+    await chrome.storage.local.remove(['hold_' + key, 'peak_' + key, 'sellnot_' + key]);
+  }
   if (h.signal === 'SELL') {
-    if (!mem.notified) { mem.notified = true; chrome.storage.local.set({ ['sellnot_' + key]: now }).catch(() => {}); notifyExit(d, h.reasons.map(txt => ({ txt })), false); }
+    if (!mem.notified) { mem.notified = true; if (!paperGone) chrome.storage.local.set({ ['sellnot_' + key]: now }).catch(() => {}); notifyExit(d, h.reasons.map(txt => ({ txt })), false); }
   } else if ((h.signal === 'HOLD' || h.signal === 'BUY MORE') && mem.notified) {   // the exit episode is over; WATCH may be mid-confirmation, so it keeps the flag
     mem.notified = false; chrome.storage.local.remove('sellnot_' + key).catch(() => {});
   }
@@ -284,10 +297,23 @@ async function refresh() {
       const prevPeak = await peakOf(mint), h = holdEval(base, d, hold, prevPeak, cfg, now, tape.mem.hold);
       if (h.hold.peak > prevPeak) { peakCache[mint] = h.hold.peak; chrome.storage.local.set({ ['peak_' + mint]: h.hold.peak }); }
       sig = h.signal; reasons = [...h.reasons.map(txt => ({ txt })), ...base.why.slice(0, 4)]; holdInfo = h.hold; levels = h.levels;
+      if (hold.paper && sig === 'SELL') {   // the autopilot's own position: book the trade and free the hold
+        await ensurePaper(); paperClose(P, mint, d.mc, h.hold.exitImp, now); await savePaper();
+        holdCache[mint] = null; chrome.storage.local.remove(['hold_' + mint, 'peak_' + mint]).catch(() => {});
+      }
     } else {
       tape.mem.hold = {};
       const b = settleBuy(base, cfg, now, tape.mem.buy);   // BUY must last a moment and is kept through small dips
       sig = b.signal; reasons = [...(b.note ? [{ txt: b.note, warn: true }] : []), ...(base.gate ? [{ txt: base.gate, warn: true }] : []), ...base.why.slice(0, 8)];
+      if (sig === 'BUY' && d.mc > 0) {   // paper autopilot (opt-in): open at this market cap; the exit engine takes over next tick
+        await ensurePaper();
+        if (paperShouldOpen(mint, P, hold, cfg, now)) {
+          paperRecordOpen(P, { mint, sym: d.symbol, entryMc: d.mc, sizeUsd: cfg.posUsd, why: base.why.slice(0, 2).map(w => w.txt).join('; ') }, now);
+          const rec = { entryMc: d.mc, text: 'paper ' + cfg.posUsd, since: now, paper: true };
+          holdCache[mint] = rec; chrome.storage.local.set({ ['hold_' + mint]: rec }).catch(() => {});
+          await savePaper();
+        }
+      }
     }
     if (S.mint !== mint) return;
     const prev = tape.sig; tape.sig = sig + (hold ? ':h' : '');
@@ -297,6 +323,8 @@ async function refresh() {
     if (hold && sig === 'BUY MORE' && prev !== 'BUY MORE:h') logSignal('ADD', tape, d, base);
     if (tape.watchSell) { trackAfter(tape.watchSell, d.price, now); if (tape.watchSell.after.done) { jSave(); tape.watchSell = null; } }   // did price pump after the SELL?
     badge(sig);
+    // Anchor the page price tap: the content script locks onto the element whose text sits near this price.
+    if (activeTabId.id != null && d.price > 0) chrome.tabs.sendMessage(activeTabId.id, { type: 'PAGE_ANCHOR', mint, price: d.price }).catch(() => {});
     const f = base.flow, list = await jLoad();
     if (S.mint !== mint) return;   // the user switched coins while we were reading storage: drop this result
     setState({
@@ -304,7 +332,8 @@ async function refresh() {
       risk: base.risk ? { level: base.risk.level, flags: base.risk.flags, rugged: base.risk.rugged } : tape.rug ? { level: tape.rug.level, flags: [], rugged: false } : null,
       holders: tape.holders, hold: holdInfo, levels, chart: base.chart, model: tape.model, ind: base.ind, coinQ: coinQuality(tape.candles, now),
       flow: f.f60 ? { f15: f.f15, f60: f.f60, f300: f.f300, on: f.haveFlow, lag: f.lag, gap: !!tape.gap && now - tape.gap < 120000 } : null,
-      priceAge: (now - tape.priceChangedAt) / 1000, health: F.health(), journal: { buy: jStats(list, 'BUY'), sell: jStats(list, 'SELL'), add: jStats(list, 'ADD') }, updated: now
+      priceAge: (now - tape.priceChangedAt) / 1000, pageAge: tape.pageTicks.length ? (now - tape.pageTicks[tape.pageTicks.length - 1][0]) / 1000 : null,
+      health: F.health(), journal: { buy: jStats(list, 'BUY'), sell: jStats(list, 'SELL'), add: jStats(list, 'ADD') }, updated: now
     });
   } finally { busy = false; }
 }
@@ -320,6 +349,7 @@ async function tick() {
   every('wallet', 60000, syncWallet);
   every('newpairs', 60000, watchNewPairs);            // the pair watcher: one GeckoTerminal call a minute
   const s = await getState();
+  lastTickAt = Date.now();
   if (s.mint && !s.paused) await refresh().catch(() => {});
   clearTimeout(timer);                              // other ticks may have queued one meanwhile: keep a single chain
   if (ports.size) timer = setTimeout(tick, Math.max(0, cfg.interval * 1000 - (Date.now() - t0)));
@@ -334,6 +364,7 @@ async function setMint(mint) {
   tick();
 }
 async function checkTab(tabId) {
+  activeTabId.id = tabId;   // the page price tap is anchored to this tab only
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (!tab || !siteOf(tab.url)) return setState({ paused: true });   // not a supported trading site: pause polling
   setState({ paused: false });
@@ -369,6 +400,16 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   else if (m.type === 'COIN_DETECTED' && sender.tab?.active) setMint(m.mint);   // older page script
   else if (m.type === 'GET_STATE') { getState().then(reply); return true; }
   else if (m.type === 'REFRESH_NOW') { if (T) T.due = {}; tick(); }
+  else if (m.type === 'PAGE_TICK') {   // the open tab's own price display, via the content script's read-only tap
+    if (!S.paused && m.mint === S.mint && m.price > 0 && sender.tab?.id === activeTabId.id) {
+      const tape = T && T.mint === m.mint ? T : null;
+      if (tape) {
+        const pt = tape.pageTicks ??= [], t = Math.min(+m.t || Date.now(), Date.now());
+        if (!pt.length || t > pt[pt.length - 1][0]) { pt.push([t, +m.price]); if (pt.length > 90) pt.splice(0, pt.length - 90); }
+        if (ports.size && !busy && Date.now() - lastTickAt > 500) refresh().catch(() => {});   // a fresh pass at most ~2 a second
+      }
+    }
+  }
   else if (m.type === 'NEW_PAIRS_NOW') {   // Refresh on the pair watcher: do not wait for the minute. One check at a time: one already running IS the refresh
     const c = (clocks.newpairs ??= { due: 0, busy: false });
     if (c.busy) reply({ ok: true, running: true });   // a fetch is already out (the clock's or an earlier tap): it writes the fresh list in a moment

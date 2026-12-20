@@ -2,7 +2,7 @@
 // Pure functions only (no chrome.*, no fetch), so background.js and test/engine.test.mjs import the same code.
 // Advisory only: nothing here trades, signs, or touches Simora.
 
-export const DEF = { v: 5, minLiq: 5000, interval: 1, need: 3, stop: 30, trail: 20, risk: 'penalize', posUsd: 100, flowEvery: 3, timeStop: 10, rugKey: '', sound: true, confirm: 6, buyMore: true, openOn: 'axiom', wallet: '' };
+export const DEF = { v: 5, minLiq: 5000, interval: 1, need: 3, stop: 30, trail: 20, risk: 'penalize', posUsd: 100, flowEvery: 3, timeStop: 10, rugKey: '', sound: true, confirm: 6, buyMore: true, openOn: 'axiom', wallet: '', autopilot: false };
 export const THRESH = { 2: 25, 3: 30, 4: 55 };   // score (-100..+100) needed for BUY: Aggressive / Balanced / Cautious
 export const HZ = [60, 300, 900];                 // journal follow-up horizons, seconds
 // Settings saved before v2.6 (cfg.v below 5) with the old 3-second SELL confirmation move to the new 6-second default.
@@ -167,8 +167,18 @@ export function evaluate(tape, d, cfg, now = Date.now()) {
   let n90 = 0; for (let i = trades.length - 1; i >= 0 && trades[i].t >= now - 90000; i--) n90++;
   const t15 = now - 15 * 60000, Et = trades.filter(x => x.p > 0 && x.t >= t15).map(x => [x.t, x.p, x.usd]);
   const useTr = n90 >= 6 && Et.length >= 6;
-  const E = useTr ? Et : (tape.ticks || []).filter(k => k[0] >= t15).map(k => [k[0], k[1], 0]);
-  const px = useTr ? E[E.length - 1][1] : d.price, norm = d.price / px;   // chart is drawn in DexScreener price units
+  const tickBase = useTr ? Et : (tape.ticks || []).filter(k => k[0] >= t15).map(k => [k[0], k[1], 0]);
+  // The open tab's own price display (tape.pageTicks) is the fastest source we have. Its fresh seconds are
+  // appended after the API series, so momentum, trend and the chart react at the page's speed instead of the
+  // poll speed. DexScreener stays the anchor for liquidity, market cap and counts, and a page read far from
+  // the API price is treated as a wrong element, not a signal.
+  const pgEv = (tape.pageTicks || []).filter(k => k[1] > 0 && k[0] >= t15 && k[0] >= now - 5000).map(k => [k[0], k[1], 0]);
+  const lastBase = tickBase.length ? tickBase[tickBase.length - 1][0] : 0;
+  let E = pgEv.some(p => p[0] > lastBase) ? tickBase.concat(pgEv.filter(p => p[0] > lastBase)) : tickBase;
+  let px = E.length ? E[E.length - 1][1] : d.price;
+  if (pgEv.length && d.price > 0 && (px / d.price > 1.4 || px / d.price < 0.7)) { E = tickBase; px = E.length ? E[E.length - 1][1] : d.price; }
+  const pageLive = E.length > 0 && pgEv.some(p => p[0] === E[E.length - 1][0]);
+  const norm = d.price / px;   // chart is drawn in DexScreener price units
   const B5 = bars(E, 5, now, 120), c5 = B5.map(b => b[4]), micro = B5.length >= 12;
   const eF = micro ? ema(c5, 6) : null, eS = micro ? ema(c5, 18) : null;
   const r5 = []; for (let i = 1; i < c5.length; i++) if (c5[i - 1] > 0) r5.push((c5[i] / c5[i - 1] - 1) * 100);
@@ -237,6 +247,17 @@ export function evaluate(tape, d, cfg, now = Date.now()) {
   const impactPct = d.liq ? (200 * cfg.posUsd) / d.liq : null;   // constant-product estimate: half the pool value is the buy side
   if (impactPct != null && impactPct >= 6) add('ctx', -12, `your $${cfg.posUsd} would move the price ~${impactPct.toFixed(1)}% each way`);
   else if (impactPct != null && impactPct >= 3) add('ctx', -5, `your $${cfg.posUsd} would move the price ~${impactPct.toFixed(1)}% each way`);
+  // --- dip entry: a real pullback that buyers are stepping back into ---
+  // It counts only when the pullback is real for this coin's own volatility (at least max(2%, 1.2x ATR%), at most 15%),
+  // the price still holds above the 5m low (a crash to a new low is not a dip), it has stopped falling over the last
+  // 15 s, and 15 s order flow shows net buying again. Points stay inside ctx's cap; thresholds are untouched.
+  let dip = null;
+  const offHi = hi5 != null && hi5 > 0 && lo5 != null ? (1 - px / hi5) * 100 : null;
+  const dipMin = Math.max(2, 1.2 * (atrPct ?? 2));
+  if (offHi != null && offHi >= dipMin && offHi <= 15 && px >= lo5 * 1.002 && mom15 != null && mom15 >= -1.5 && f15.n >= 3 && f15.imb >= 0.1) {
+    add('ctx', 7, `Dip entry: ${offHi.toFixed(1)}% below the 5m high and buyers are stepping back in`);
+    dip = offHi;
+  }
   // --- risk ---
   if (cfg.risk === 'penalize') for (const [p, t] of R.items) add('risk', p, t);
   // --- model ---
@@ -274,11 +295,14 @@ export function evaluate(tape, d, cfg, now = Date.now()) {
   why.sort((a, b) => Math.abs(b.pts) - Math.abs(a.pts));
   const dq = haveFlow && macro ? 'full' : haveFlow || macro ? 'partial' : 'thin';
   const n = B5.slice(-90);
+  // live: the last 60 s at 1 s resolution, so the panel can show the seconds-level move the 5 s chart smooths away
+  const c1s = bars(E, 1, now, 60).map(b => b[4]);
   return out({
     signal, score, thr, gate, agree: { pos, neg, sell: sellAgree }, dq, plan, risk: R,
-    ind: { atrPct, rsi1, mom15, mom60, mom300, sd5, src: useTr ? 'trades' : 'ticks', impactPct },
+    ind: { atrPct, rsi1, mom15, mom60, mom300, sd5, src: useTr ? (pageLive ? 'trades+page' : 'trades') : pageLive ? (tickBase.length ? 'ticks+page' : 'page') : 'ticks', impactPct, dip },
     flow: { f15, f30, f60, f300, haveFlow, cov, lag: trades.length ? (now - trades[trades.length - 1].t) / 1000 : null },
-    chart: { p: n.map(b => b[4] * norm), f: emaSeries(c5, 6).slice(-90).map(v => v * norm), s: emaSeries(c5, 18).slice(-90).map(v => v * norm) }
+    chart: { p: n.map(b => b[4] * norm), f: emaSeries(c5, 6).slice(-90).map(v => v * norm), s: emaSeries(c5, 18).slice(-90).map(v => v * norm),
+      live: c1s.map(v => v * norm), liveE: emaSeries(c1s, 10).map(v => v * norm) }
   });
 }
 
@@ -400,4 +424,34 @@ export function jStats(list, kind) {
   const rate = (a, f) => (a.length ? a.filter(f).length / a.length : null);
   const af = list.filter(e => e.kind === kind && e.after?.done);   // SELLs followed for 60 s
   return { nAfter: af.length, rev5: af.length ? af.filter(e => e.after.hi >= 5).length / af.length : null, n: a5.length, n1: a1.length, n15: a15.length, avg5: a5.length ? mean(a5) : null, med5: med(a5), up1: rate(a1, x => x > 0), up5: rate(a5, x => x > 0), up15: rate(a15, x => x > 0), down5: rate(a5, x => x < 0), avg15: a15.length ? mean(a15) : null };
+}
+
+// ---------- paper autopilot: the extension's own paper book ----------
+// Opt-in. On a BUY with no position on the coin, a paper position opens at the current market cap and the hold
+// system runs the exits. On a confirmed SELL of a paper position, the trade is booked with net P/L and the hold
+// is freed. Paper only: nothing here places an order, touches a wallet, or clicks anything — including Simora,
+// whose panel sits on a live trading page where a stray click could hit a real order button.
+export const PAPER_COOLDOWN_MS = 10 * 60000, PAPER_CAP = 200;
+export function paperShouldOpen(mint, book, hold, sig, cfg, now) {
+  if (!cfg.autopilot || sig !== 'BUY' || hold) return false;
+  if (book.some(t => t.close == null)) return false;                                    // one open paper trade at a time
+  return !book.some(t => t.mint === mint && t.close != null && now - t.close < PAPER_COOLDOWN_MS);
+}
+export function paperRecordOpen(book, { mint, sym, entryMc, sizeUsd, why }, now) {
+  book.push({ mint, sym, t: now, entryMc, sizeUsd, why: why || '', close: null, exitMc: null, pnl: null, net: null });
+  if (book.length > PAPER_CAP) book.shift();   // the open trade is always the newest, so the oldest is closed
+  return book[book.length - 1];
+}
+export function paperClose(book, mint, exitMc, exitImp, now) {
+  const t = book.find(x => x.mint === mint && x.close == null);
+  if (!t || !(exitMc > 0)) return null;
+  t.close = now; t.exitMc = exitMc;
+  t.pnl = (exitMc / t.entryMc - 1) * 100;
+  t.net = t.pnl - (exitImp || 0);
+  return t;
+}
+export function paperStats(book) {
+  const closed = book.filter(t => t.close != null);
+  const n = closed.length, wins = closed.filter(t => t.net > 0).length;
+  return { n, open: book.length - n, winRate: n ? wins / n : null, avgNet: n ? mean(closed.map(t => t.net)) : null, totalNet: n ? sum(closed.map(t => t.net)) : null };
 }

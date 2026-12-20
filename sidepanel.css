@@ -9,6 +9,12 @@ header { display:flex; justify-content:space-between; align-items:center; gap:8p
 .pips { display:flex; gap:6px; }
 .pips i { width:9px; height:9px; border-radius:50%; background:var(--gray); display:block; }
 .pips i.ok { background:var(--green); } .pips i.slow { background:var(--amber); } .pips i.bad { background:var(--red); }
+.tags { display:flex; flex-direction:column; gap:4px; align-items:flex-end; }
+.tag { font-size:11px; font-weight:800; letter-spacing:.06em; padding:2px 8px; border-radius:10px; border:1px solid var(--line); color:var(--mute); }
+.tag.live { border-color:var(--green); color:var(--green); animation:pulse 2.4s ease-in-out infinite; }
+.tag.dip { border-color:var(--cyan); color:var(--cyan); }
+@keyframes pulse { 0%,100% { opacity:1; } 50% { opacity:.55; } }
+@media (prefers-reduced-motion: reduce) { .tag.live { animation:none; } }
 
 .hero { display:flex; align-items:center; gap:16px; }
 #dot { flex:none; width:96px; height:96px; border-radius:50%; border:5px solid transparent; transition:background .4s, box-shadow .4s, border-color .4s; }
@@ -70,6 +76,16 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 #chart .px { stroke:var(--text); stroke-width:1.6; } #chart .ef { stroke:var(--cyan); stroke-width:1.1; } #chart .es { stroke:var(--amber); stroke-width:1.1; opacity:.8; }
 #chart line { vector-effect:non-scaling-stroke; stroke-width:1; stroke-dasharray:4 3; }
 #chart .l-entry { stroke:var(--cyan); } #chart .l-stop { stroke:var(--red); } #chart .l-trail { stroke:var(--amber); } #chart .l-be { stroke:var(--green); }
+
+#liveWrap { display:flex; flex-direction:column; gap:2px; }
+#liveWrap[hidden] { display:none; }
+#chartLive { width:100%; height:56px; background:var(--card); border-radius:10px; }
+#chartLive polyline { fill:none; vector-effect:non-scaling-stroke; stroke-linejoin:round; }
+#chartLive .px { stroke:var(--text); stroke-width:1.5; } #chartLive .el { stroke:var(--cyan); stroke-width:1; opacity:.8; }
+.cap { padding-left:2px; }
+td.tick { animation:tickUp .6s ease-out; }
+@keyframes tickUp { 0% { color:var(--cyan); } 100% { color:var(--text); } }
+@media (prefers-reduced-motion: reduce) { td.tick { animation:none; } }
 
 table { width:100%; border-collapse:collapse; background:var(--card); border-radius:10px; overflow:hidden; }
 th, td { padding:7px 12px; text-align:left; border-bottom:1px solid var(--line); }

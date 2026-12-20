@@ -3,7 +3,7 @@
 // (BUY on a clean trend, bearish SELL and early WATCH setups, quiet on noise, exits when it should).
 // They say nothing about real-world profitability: use the in-panel journal for that.
 import assert from 'node:assert/strict';
-import { loadCfg, evaluate, holdEval, settleBuy, trackAfter, flow, bars, mergeTrades, riskPts, jAdd, jDue, jResolve, jStats, modelPredict, ema, rsi, atr, dense, priceAt } from '../engine.js';
+import { loadCfg, evaluate, holdEval, settleBuy, trackAfter, flow, bars, mergeTrades, riskPts, jAdd, jDue, jResolve, jStats, modelPredict, ema, rsi, atr, dense, priceAt, paperShouldOpen, paperRecordOpen, paperClose, paperStats } from '../engine.js';
 import { parseTrades, parse, parseRug } from '../feeds.js';
 
 let fails = 0;
@@ -77,8 +77,15 @@ test('parseTrades reads direction from token addresses', () => {
   assert.equal(t.length, 2); assert.equal(t[0].s, 'b'); assert.equal(t[0].p, 0.0002); assert.equal(t[1].s, 's'); assert.equal(t[1].p, 0.00019); assert.equal(t[1].usd, 40);
 });
 test('parse() DexScreener pair', () => {
-  const d = parse({ baseToken: { symbol: 'AB', address: 'M' }, pairAddress: 'P', dexId: 'pumpswap', priceUsd: '0.001', liquidity: { usd: 9000 }, marketCap: 50000, volume: { m5: 100, h1: 900 }, txns: { m5: { buys: 7, sells: 3 } }, priceChange: { m5: 4, h1: 9 }, pairCreatedAt: 5 });
-  assert.equal(d.symbol, 'AB'); assert.equal(d.mc, 50000); assert.equal(d.buys, 7); assert.equal(d.ch5, 4);
+  const d = parse({ baseToken: { symbol: 'AB', address: 'M' }, pairAddress: 'P', dexId: 'pumpswap', priceUsd: '0.001', liquidity: { usd: 9000 }, marketCap: 50000, fdv: 90000, volume: { m5: 100, h1: 900 }, txns: { m5: { buys: 7, sells: 3 } }, priceChange: { m5: 4, h1: 9 }, pairCreatedAt: 5 });
+  assert.equal(d.symbol, 'AB'); assert.equal(d.mc, 50000); assert.equal(d.fdv, 90000); assert.equal(d.mcFromFDV, false);
+  assert.equal(d.buys, 7); assert.equal(d.ch5, 4);
+});
+test('parse() falls back to FDV for the market cap only when there is no market cap, and says so', () => {
+  const d = parse({ baseToken: { symbol: 'AB' }, priceUsd: '0.001', liquidity: { usd: 9000 }, marketCap: null, fdv: 60000 });
+  assert.equal(d.mc, 60000); assert.equal(d.mcFromFDV, true);
+  const noBoth = parse({ baseToken: { symbol: 'AB' }, priceUsd: '0.001' });
+  assert.equal(noBoth.mc, 0); assert.equal(noBoth.mcFromFDV, false);
 });
 test('parseRug maps levels and flags, tolerates junk', () => {
   const r = parseRug({ score_normalised: 55, risks: [{ name: 'Mint Authority still enabled', level: 'danger' }, { name: 'Top 10 holders high ownership', level: 'danger' }] });
@@ -154,6 +161,90 @@ test('selling right now blocks a high score', () => {
 test('thin pool: your position size is penalised', () => {
   const a = run(UP, { ...cfg, posUsd: 100 }), b = run({ ...UP, liq: 3000 }, { ...cfg, posUsd: 500 });
   assert.ok(b.res.score < a.res.score); assert.ok(b.res.why.some(w => /would move the price/.test(w.txt)));
+});
+
+// ---------- dip entries ----------
+// A coin that ran 1.00 -> 1.20, pulled back to ~1.09, then in the last 20 s either bounced to ~1.11 on buys
+// or kept sliding to ~1.07 on sells.
+function dipMarket(sells = false) {
+  const trades = [], ticks = [], cm = new Map();
+  let p = 1.0;
+  for (let s = 900; s >= 0; s--) {
+    const t = NOW - s * 1000;
+    if (s > 600) p = 1.0;
+    else if (s > 300) p = 1.0 + (600 - s) / 300 * 0.2;
+    else if (s > 20) p = 1.2 - (300 - s) / 280 * 0.11;
+    else p = sells ? 1.09 - (20 - s) * 0.001 : 1.09 + (20 - s) * 0.001;
+    trades.push({ id: 'd' + s, t, s: s <= 20 ? (sells ? 's' : 'b') : 'b', usd: 80, p, w: 'w' + s });
+    ticks.push([t, p]);
+    const m = Math.floor(t / 60000) * 60, c = cm.get(m) || [m, p, p, p, p, 0];
+    c[2] = Math.max(c[2], p); c[3] = Math.min(c[3], p); c[4] = p; c[5] += 80; cm.set(m, c);
+  }
+  const tape = { trades, ticks, candles: [...cm.values()].sort((a, b) => a[0] - b[0]),
+    liqs: [[NOW - 600000, 40000], [NOW - 60000, 40000], [NOW - 5000, 40000]], tradesAt: NOW - 1000, okAt: NOW - 500, rug: null, model: null };
+  const d = { symbol: 'DIP', dex: 'pumpswap', price: p, liq: 40000, mc: p * 1e9, vol5: 24000, vol1h: 288000,
+    buys: 290, sells: 10, ch5: -7.5, ch1h: null, created: NOW - 30 * 60000 };
+  return { tape, d };
+}
+test('a pullback that buyers return to is a dip entry: points and a visible reason', () => {
+  const m = dipMarket(false), res = evaluate(m.tape, m.d, cfg, NOW);
+  assert.ok(res.why.some(w => /Dip entry/.test(w.txt)), res.why.map(w => w.txt).join(' | '));
+  assert.ok(res.ind.dip != null && res.ind.dip > 2, 'ind.dip ' + res.ind.dip);
+});
+test('a pullback that is still being sold is not a dip entry', () => {
+  const m = dipMarket(true), res = evaluate(m.tape, m.d, cfg, NOW);
+  assert.ok(!res.why.some(w => /Dip entry/.test(w.txt)));
+  assert.equal(res.ind.dip, null);
+});
+test('a coin near its high is never a dip entry', () => {
+  const { res } = run(UP);
+  assert.ok(!res.why.some(w => /Dip entry/.test(w.txt)) && res.ind.dip == null);
+});
+test('the chart carries the 1-second live series for the panel', () => {
+  const { res } = run(UP);
+  assert.ok(res.chart.live.length >= 30 && res.chart.liveE.length === res.chart.live.length);
+});
+
+// ---------- page price tap: the open tab's own price display ----------
+test('page ticks newer than the trades drive momentum and mark the source', () => {
+  const m = market(UP), p0 = m.tape.trades[m.tape.trades.length - 1].p;
+  m.tape.pageTicks = [[NOW - 300, p0 * 0.995], [NOW - 200, p0 * 0.98], [NOW - 100, p0 * 0.96]];
+  const res = evaluate(m.tape, m.d, cfg, NOW);
+  assert.ok(/page/.test(res.ind.src), 'src ' + res.ind.src);
+  assert.ok(res.ind.mom15 < -2, 'mom15 ' + res.ind.mom15);
+});
+test('page ticks older than the newest trade are ignored', () => {
+  const m = market(UP);
+  m.tape.pageTicks = [[NOW - 14 * 60000, m.tape.trades[0].p * 0.5]];
+  const res = evaluate(m.tape, m.d, cfg, NOW);
+  assert.ok(!/page/.test(res.ind.src), 'src ' + res.ind.src);
+});
+test('a page read far from the API price is rejected as a wrong element', () => {
+  const m = market(UP);
+  m.tape.pageTicks = [[NOW - 100, m.d.price * 5]];
+  const res = evaluate(m.tape, m.d, cfg, NOW);
+  assert.ok(!/page/.test(res.ind.src), 'src ' + res.ind.src);
+  assert.ok(Math.abs(res.ind.mom15 ?? 0) < 40, 'mom15 ' + res.ind.mom15);
+});
+
+// ---------- paper autopilot: open rules, close maths, stats ----------
+test('paper autopilot: when a paper trade may open, and the close maths', () => {
+  const cfgA = { ...cfg, autopilot: true }, book = [];
+  assert.equal(paperShouldOpen('M', book, null, 'BUY', cfgA, NOW), true, 'clean setup should open');
+  assert.equal(paperShouldOpen('M', book, null, 'WAIT', cfgA, NOW), false, 'only a BUY opens');
+  assert.equal(paperShouldOpen('M', book, { entryMc: 1 }, 'BUY', cfgA, NOW), false, 'never while a position is held');
+  assert.equal(paperShouldOpen('M', book, null, 'BUY', cfg, NOW), false, 'the setting is off by default');
+  paperRecordOpen(book, { mint: 'M', sym: 'S', entryMc: 100, sizeUsd: 100, why: 'flow' }, NOW);
+  assert.equal(book.length, 1); assert.equal(book[0].close, null);
+  assert.equal(paperShouldOpen('M2', book, null, 'BUY', cfgA, NOW + 1000), false, 'one open paper trade at a time');
+  const t = paperClose(book, 'M', 110, 1, NOW + 60000);
+  assert.ok(t, 'the open trade did not close'); assert.equal(t.pnl, 10); assert.equal(t.net, 9, 'net subtracts the exit impact');
+  assert.equal(paperClose(book, 'M2', 120, 0, NOW), null, 'nothing open for M2');
+  assert.equal(paperShouldOpen('M', book, null, 'BUY', cfgA, NOW + 120000), false, 'cooldown after a close');
+  assert.equal(paperShouldOpen('M', book, null, 'BUY', cfgA, NOW + 60000 + 10 * 60000 + 1), true, 'cooldown expires');
+  assert.equal(paperShouldOpen('M2', book, null, 'BUY', cfgA, NOW + 120000), true, 'another coin is not in cooldown');
+  const st = paperStats(book);
+  assert.equal(st.n, 1); assert.equal(st.winRate, 1); assert.equal(st.avgNet, 9); assert.equal(st.totalNet, 9); assert.equal(st.open, 0);
 });
 test('no trade feed: falls back to DexScreener counts, still works, data quality drops', () => {
   const m = market(UP); m.tape.trades = []; m.tape.tradesAt = 0;

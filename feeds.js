@@ -40,12 +40,17 @@ export async function discover(addr) {   // find the deepest pool for a mint; Ax
 }
 export const dexPair = async pair => pairsOf(await http('dex', `${DEX}/latest/dex/pairs/solana/${pair}`))[0] || null;
 export const dexTokens = async mints => pairsOf(await http('dex', `${DEX}/tokens/v1/solana/${mints.join(',')}`));
-export const parse = p => ({
-  symbol: p.baseToken?.symbol || '?', base: p.baseToken?.address || null, pair: p.pairAddress, dex: p.dexId || '',
-  price: +p.priceUsd || 0, liq: p.liquidity?.usd || 0, mc: p.marketCap ?? p.fdv ?? 0,
-  vol5: p.volume?.m5 || 0, vol1h: p.volume?.h1 || 0, buys: p.txns?.m5?.buys || 0, sells: p.txns?.m5?.sells || 0,
-  ch5: p.priceChange?.m5 ?? null, ch1h: p.priceChange?.h1 ?? null, created: p.pairCreatedAt || 0
-});
+export const parse = p => {
+  const mc = +p.marketCap || 0, fdv = +p.fdv || 0;
+  return {
+    symbol: p.baseToken?.symbol || '?', base: p.baseToken?.address || null, pair: p.pairAddress, dex: p.dexId || '',
+    price: +p.priceUsd || 0, liq: p.liquidity?.usd || 0,
+    mc: mc || fdv, fdv,   // mc falls back to FDV only when DexScreener publishes no market cap; mcFromFDV says when it did
+    mcFromFDV: !(mc > 0) && fdv > 0,
+    vol5: p.volume?.m5 || 0, vol1h: p.volume?.h1 || 0, buys: p.txns?.m5?.buys || 0, sells: p.txns?.m5?.sells || 0,
+    ch5: p.priceChange?.m5 ?? null, ch1h: p.priceChange?.h1 ?? null, created: p.pairCreatedAt || 0
+  };
+};
 
 // ---------- GeckoTerminal (individual trades, 1m candles, holder spread) ----------
 const GT = 'https://api.geckoterminal.com/api/v2/networks/solana', GTH = { accept: 'application/json;version=20230302' };

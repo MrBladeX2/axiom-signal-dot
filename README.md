@@ -1,4 +1,4 @@
-# MintPulse v3.2.2.1
+# MintPulse v3.5.0
 
 A persistent side-panel dot for the coin you are viewing on **Axiom, GMGN, Terminal (Padre), Photon, BullX or DexScreener**: green BUY, red bearish SELL, amber WAIT / early WATCH, and position-aware HOLD / SELL / BUY MORE.
 It reads public market data only. No API key needed, no login, no wallet connection (an optional public address is read for balances only), no trades, and it never reads or touches any paper-trading extension (Simora included).
@@ -12,6 +12,33 @@ It reads public market data only. No API key needed, no login, no wallet connect
 2. `chrome://extensions` > **Developer mode** > **Load unpacked** (or the reload arrow if upgrading). Chrome 116 or newer.
 3. Open a coin on Axiom, click the toolbar icon. Your old settings carry over; new ones start at sensible defaults.
 4. **To move it to a PC:** open the panel and tap **Make a zip**. The page it opens reads these files and downloads `mintpulse.zip`; send that file to your PC, unzip it, and load the folder with **Load unpacked**. If your browser cannot save the zip there, the same page offers a single HTML file to open on the PC instead.
+
+## New in 3.5: paper autopilot (opt-in)
+
+A setting, **Paper autopilot: open a paper trade on BUY, close on SELL**. It is off by default. With it on:
+
+- **BUY opens a paper position** at the current market cap, for your configured position size, as a holding marked as a paper trade. From that moment the ordinary exit engine manages it exactly like a holding you pressed the button for: stop loss, trailing stop, break-even, whale dumps, all of it.
+- **A confirmed SELL closes and books it** — on screen or through the background alarm check when the tab is elsewhere — with entry, exit, gross P/L and net P/L (net of the exit price-impact estimate). The hold is freed, a 10-minute cooldown on that coin stops an instant re-entry, and only one paper trade is open at a time.
+- **A card shows the book**: the open trade, the last closed trades with how long they were held and their net result, and summary stats. Under 10 closed trades it says the numbers do not mean much yet. Turning the setting off stops new entries; an open position still gets managed to its exit.
+- **What it deliberately does not do: drive Simora.** It never clicks anything. Simora's panel lives on a live trading page, its layout is not something this extension can verify, and an auto-clicker on that page could as easily land on the site's real buy button — a real-money risk, not a paper one. The paper book is the extension's own, and the long-standing promise holds: it does not read, click or modify any other extension's panel. Keep Simora open on the tab and mirror the trades by hand if you want them there too.
+- **Paper only, end to end.** No wallet, no keys, no order of any kind. A paper trade shows in the panel exactly like a real holding, marked "paper" in the Holding button's tooltip.
+
+## New in 3.4: the open tab is the primary price
+
+The API polls were the price source; the page you are looking at is faster than all of them. Now:
+
+- **The live price is read from the open tab.** A small passive reader in the page script locks onto the element that shows the coin's price — it is anchored once a second against the price the APIs already returned, so only a number within about 30% of the known price, sitting in its own element and changing constantly, can be the lock. Every change it shows is sent to the worker (at most about 4 a second, read-only: the page is never modified). The worker appends those page ticks to the price series, so momentum, trend and the chart react at the page's speed instead of the poll speed, and a page price newer than the newest trade becomes the current price. A page read more than 40% from the API price is rejected as a wrong element, not treated as a signal. A fresh page tick also triggers an extra engine pass, at most about twice a second.
+- **What does not change.** Liquidity, market cap, volume counts, the whale maths and the price-impact estimate still come from DexScreener, GeckoTerminal and RugCheck — the page does not show them, so they cannot be read from it. The API price keeps flowing as the anchor and the fallback when the tab cannot be read. If the price element is not found (a site changed its markup, or the number format is not recognised), everything behaves exactly as before.
+- **You can see the source.** The LIVE badge says it in its tooltip and the flow card adds "The live price is read from this tab" when the tab is the price source.
+- **Not verified against the live sites.** The reader is generic (a price-like number near the anchored price), not per-site selectors, and I could not open Axiom, GMGN, Terminal, Photon or BullX from here. The tests cover the worker and engine wiring on both sides; whether each site's price element is found needs your check on the real pages — if a site never says "read from this tab", send me its URL and coin and I will look at the reader.
+
+## New in 3.3: tester fixes — live chart, dip entries, honest market cap
+
+Three requests from a tester, each small and checkable:
+
+- **A live second-by-second view.** Under the 5-second chart there is now a second sparkline of the **last 60 seconds at 1 s resolution** (price line and a short average). A badge in the header says **LIVE** in green when the newest trade and the DexScreener price are both under 15 s old, and **LAG Ns** in amber with the age when they are not — so you can see whether a seconds-level read is trustworthy before acting on it. The price cell flashes when it changes. This makes the panel's timing honest; it does not make the data faster than the indexers are (see Limits).
+- **Dip entries are recognised.** A real pullback that buyers return to now scores +7 in the context group: price at least max(2%, 1.2 x the 1m ATR) and at most 15% below the 5-minute high, still above the 5-minute low, not falling over the last 15 seconds, and net buying over the last 15 seconds. A crash to a new low, or a dip nobody is buying, scores nothing. The panel shows a **DIP** tag and a "Dip entry" reason. Thresholds, the two-group rule and every safety gate are unchanged.
+- **Market cap says when it is an estimate.** DexScreener sometimes publishes only FDV (total supply × price). The panel now shows `≈FDV` next to the number in that case, with an explanation on hover: the real market cap, which counts only coins actually circulating, is lower. When DexScreener publishes a real market cap it is used and nothing is added. Stops and targets are percentages, so they are unaffected either way.
 
 ## New in 3.2.2: a Refresh during a running fetch rides it
 
@@ -123,7 +150,8 @@ The same extension under a new name, because it reads more than Axiom. Nothing a
 ## Data sources (all public, keyless)
 | Source | What it gives | How often | Public limit |
 |---|---|---|---|
-| DexScreener | price, liquidity, market cap, 5m volume and counts | every 1 s (setting) | 300 / min |
+| The open tab (3.4) | the live price from the site's own display, anchored against the API price | with every change, up to ~4/s | none: it reads the page you already have open |
+| DexScreener | price (anchor and fallback), liquidity, market cap, 5m volume and counts | every 1 s (setting) | 300 / min |
 | GeckoTerminal trades | last 300 trades with side, USD size, wallet | every 3 s (setting) | 30 / min, shared |
 | GeckoTerminal candles and holders | 1m candles (1000 on the first look at a coin, for the learner; 120 after), top-10 holder share if available | 30 s / 3 min | (same 30 / min) |
 | GeckoTerminal new pools | newest Solana pools for the pair watcher | every 60 s | (same 30 / min) |
@@ -132,14 +160,15 @@ The same extension under a new name, because it reads more than Axiom. Nothing a
 
 The deepest pool is re-checked every 20 s and followed if another pool gets 1.5x the liquidity (for example after a migration).
 The three dots at the top of the panel show each feed's health (hover for latency). "Newest trade Ns old" shows how far behind the trade feed is.
-These indexers lag the chain by a few seconds, so this is near real time, not tick-by-tick. A 429 pauses only the source that returned it; a network error or 5xx pauses that source for 1 s, then backs off to 10 s.
+The header's LIVE / LAG badge and the 60-second, 1-second-resolution sparkline (3.3) show the same thing at a glance: how fresh the newest trade and price actually are before you act on a seconds-level read.
+These indexers lag the chain by a few seconds, so this is near real time, not tick-by-tick. Since 3.4 the seconds-level price comes from the open tab's own display, which updates the moment the site's feed does; the indexers still supply everything else. A 429 pauses only the source that returned it; a network error or 5xx pauses that source for 1 s, then backs off to 10 s.
 
 ## How the score works
 Six groups add points (each group is capped):
 - **flow** (up to +/-40): net dollar buying over 60 s (thin samples are shrunk toward zero), buying or selling accelerating over 15 s, buyers vs sellers, whale trades above 1.5% of liquidity.
 - **trend** (+/-35): 30s vs 90s average, 1m EMA 5 vs 15, 60 s move, break of the 5-minute high or low, 1h change for older coins.
 - **vol** (+/-10): volume surge or fade against the last 10 minutes, signed by who is trading.
-- **ctx** (down to -40): already up 100%+ in 5 minutes, buying fading at the high, hot RSI on a slowing move, thin or draining liquidity, and the price impact of **your position size** (Settings) on this pool.
+- **ctx** (down to -40, up to +10): already up 100%+ in 5 minutes, buying fading at the high, hot RSI on a slowing move, thin or draining liquidity, the price impact of **your position size** (Settings) on this pool — and, since 3.3, the **dip entry**: +7 for a real pullback below the 5-minute high that buyers have stepped back into.
 - **risk** (down to -25): RugCheck flags. Settings: lower the score / show only / off. A rugged flag or a 25% liquidity drop is the only hard stop.
 - **model** (+/-12): the pooled learner (or `model.json`), only for a side that beat chance on data it never trained on.
 
@@ -194,10 +223,10 @@ candle, exactly as in the learner above, and `python test/parity.py` checks that
 On price and volume alone most runs will switch **nothing** on. That is the correct result, not a bug: the extension then ignores the model. It cannot see rugs, bundled wallets or social hype. Retrain now and then, because meme coin behaviour drifts. It needs 16 minutes of chart on a coin.
 
 ## Tests
-- `node test/engine.test.mjs`: signal engine on synthetic markets (BUY on a clean trend, bearish SELL and early WATCH setups, quiet on noise, every exit rule, confirmation, absorption, BUY MORE, buy hysteresis).
+- `node test/engine.test.mjs`: signal engine on synthetic markets (BUY on a clean trend, bearish SELL and early WATCH setups, quiet on noise, every exit rule, confirmation, absorption, BUY MORE, buy hysteresis, dip entries, the market cap vs FDV fallback, the 1-second live series, the page price tap: fresh ticks drive momentum and mark the source, stale and divergent ticks are ignored, and the paper autopilot's open rules, close maths and stats).
 - `node test/learn.test.mjs`: the learner on synthetic prices (stop-first labels, features that do not change when later candles are removed, labelling in two passes equals one pass, one pump event per run, noise failing the gate, a planted pattern passing it, mistakes, the rolling store, the per-side model choice).
 - `node test/sites.test.mjs`: which pages count as a coin on each site, and that wallet pages, other chains and look-alike domains do not.
-- `node test/background.sim.mjs`: the real service worker against a fake Chrome and fake APIs (detection on GMGN, Terminal and Axiom pages, polling clocks, holding, SELL confirmation, outages, coin switching, and a background refit that does not block the 1-second loop).
+- `node test/background.sim.mjs`: the real service worker against a fake Chrome and fake APIs (detection on GMGN, Terminal and Axiom pages, polling clocks, holding, SELL confirmation, outages, coin switching, a background refit that does not block the 1-second loop, page price ticks: a tick from the open tab lands on the tape and the state, a tick for another coin does not, and the paper autopilot: a paper holding that SELLs is booked and freed, a manual holding is never booked or freed).
 - `python test/parity.py`: the Python and JavaScript chart features match, the Python and JavaScript labels match (stop, target, up / down / pump, return), and the trainer rejects pure noise while still detecting a planted pattern. Both gates use the same rule as the in-panel learner: a model's AUC must clear chance and the best single feature by two standard errors.
 
 These use synthetic data. They show the wiring and rules work; they do not show profit.

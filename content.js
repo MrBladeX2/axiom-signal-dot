@@ -1,9 +1,13 @@
-// MintPulse - content script (the "eyes"). It only reports the page address; it never changes the page.
+// MintPulse - content script (the "eyes"). It reports the page address and, since 3.4, reads the live price
+// from the page's own display. It never changes the page.
 //
-// The extension reads the coin from the address bar (see sites.js), so this script has two small jobs:
+// The extension reads the coin from the address bar (see sites.js), so this script has three small jobs:
 //  1. Tell the extension whenever the page address changes. These sites swap coins without reloading the page.
 //  2. DOM fallback: when a token page has no address in its URL, look for one in the page
 //     (data-address / data-mint attributes or a Solscan token link). Edit DOM_SELECTORS if a site restructures its header.
+//  3. Price tap: the worker anchors it once a second with the price it already has; an element whose whole text is
+//     one price-like number within 30% of that anchor, and that keeps changing, is the coin's price display. Every
+//     change is sent to the worker, so the signal reacts at the page's speed instead of the poll speed. Read-only.
 //
 // It is passive: no overlays, no clicks, and it never reads or touches other extensions' panels, so it can sit next to
 // paper-trading extensions (Simora, Tackers, UNREALIZED, Tracer ...) on the same page.
@@ -42,6 +46,54 @@ addEventListener('popstate', () => check());
 addEventListener('hashchange', () => check());
 setInterval(check, 500);
 
+// ---------- price tap: the open tab's own price display ----------
+const PRICE_RE = /^\$?\s?(\d{1,3}(?:,\d{3})*(?:\.\d+)?|\d+(?:\.\d+)?)$/;
+let anchor = null, locked = null, lastSent = 0, lastVal = null, scanPending = 0;
+const val = t => { const m = PRICE_RE.exec(String(t).trim()); if (!m) return null; const n = +m[0].replace(/[$,\s]/g, ''); return n > 0 ? n : null; };
+const near = (n, a) => a > 0 && n >= 0.7 * a && n <= 1.4 * a;
+
+function tap(el) {   // read the locked element again; if it no longer holds a price near the anchor, unlock and rescan
+  const n = val(el.textContent);
+  if (n == null || !near(n, anchor?.price)) { locked = null; lastVal = null; return; }
+  const now = Date.now();
+  if (n !== lastVal && now - lastSent >= 250) {
+    lastVal = n; lastSent = now;
+    try { chrome.runtime.sendMessage({ type: 'PAGE_TICK', mint: locked.mint, price: n, t: now }).catch(() => {}); } catch (e) {}
+  }
+}
+function consider(el) {
+  if (locked || !el || el.nodeType !== 1 || !document.contains(el)) return;
+  const n = val(el.textContent);
+  if (n == null || !near(n, anchor?.price)) return;
+  locked = { el, mint: anchor.mint };
+  tap(el);
+}
+function scanFrom(records) {
+  if (!anchor || Date.now() - anchor.at > 15000) { locked = null; return; }   // no fresh anchor: do not guess
+  if (locked) { if (!document.contains(locked.el)) { locked = null; lastVal = null; } else tap(locked.el); return; }
+  const els = new Set();
+  for (const r of records || []) {
+    if (r.type === 'characterData' && r.target?.parentElement) els.add(r.target.parentElement);
+    if (r.target?.nodeType === 1) els.add(r.target);
+    for (const n of r.addedNodes || []) { if (n.nodeType === 1) els.add(n); else if (n.parentElement) els.add(n.parentElement); }
+  }
+  let seen = 0;
+  for (const el of els) { if (++seen > 300 || locked) break; consider(el); }
+}
+const priceObs = new MutationObserver(rs => {
+  if (scanPending) return;
+  scanPending = setTimeout(() => { scanPending = 0; try { scanFrom(rs); } catch (e) {} }, 150);
+});
+priceObs.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+setInterval(() => { try { scanFrom([]); } catch (e) {} }, 1000);   // catch-up when mutations were missed or after an unlock
+
 // Lets the background re-ask when the user switches back to this tab.
-chrome.runtime.onMessage.addListener((m, _s, reply) => { if (m.type === 'GET_COIN') reply({ mint: needsDom() ? domCoin() : null }); });
+chrome.runtime.onMessage.addListener((m, _s, reply) => {
+  if (m.type === 'GET_COIN') reply({ mint: needsDom() ? domCoin() : null });
+  else if (m.type === 'PAGE_ANCHOR' && m.price > 0) {   // the worker's own price: the tap's sanity anchor
+    if (!anchor || anchor.mint !== m.mint) { locked = null; lastVal = null; }
+    anchor = { mint: m.mint, price: +m.price, at: Date.now() };
+    scanFrom([]); reply({});
+  }
+});
 check(true);

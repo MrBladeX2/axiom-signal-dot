@@ -10,6 +10,7 @@
   <main>
     <header>
       <div class="coin"><strong id="sym">No coin</strong><span id="meta">Open a coin on Axiom, GMGN or Terminal</span></div>
+      <div class="tags"><b id="dipTag" class="tag dip" hidden title="">DIP</b><b id="liveTag" class="tag" hidden>LIVE</b></div>
       <div class="pips" aria-label="Data feeds">
         <i id="pDex" title="DexScreener price feed"></i><i id="pGt" title="GeckoTerminal trades feed"></i><i id="pRug" title="RugCheck token safety"></i>
       </div>
@@ -30,6 +31,7 @@
 
     <section id="plan" class="card" hidden></section>
     <svg id="chart" viewBox="0 0 300 96" preserveAspectRatio="none" style="display:none" aria-label="Recent price with short and long averages"></svg>
+    <div id="liveWrap" hidden><svg id="chartLive" viewBox="0 0 300 56" preserveAspectRatio="none" aria-label="Last 60 seconds, one point per second"></svg><p class="mute cap">Last 60 s, one point per second</p></div>
     <section id="flow" class="card" hidden></section>
     <section id="riskBox" class="card" hidden></section>
 
@@ -48,6 +50,7 @@
 
     <section id="newPairs" class="card" hidden></section>
     <section id="journal" class="card"></section>
+    <section id="paperBook" class="card" hidden></section>
     <section id="learn" class="card" hidden></section>
     <section id="pumps" class="card" hidden></section>
     <section id="mistakes" class="card" hidden></section>
@@ -72,6 +75,7 @@
         <select id="openOn"><option value="axiom">Axiom</option><option value="gmgn">GMGN</option><option value="terminal">Terminal</option><option value="photon">Photon</option><option value="bullx">BullX</option><option value="dexscreener">DexScreener</option></select>
       </label>
       <label>Say BUY MORE after a SELL that gets reversed <input id="buyMore" type="checkbox"></label>
+      <label>Paper autopilot: open a paper trade on BUY, close on SELL <input id="autopilot" type="checkbox"></label>
       <label>Your wallet, public address only (optional)
         <input id="wallet" autocomplete="off" placeholder="Solana address. Never a seed phrase or private key">
       </label>

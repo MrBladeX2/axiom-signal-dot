@@ -1,12 +1,12 @@
 // MintPulse v3 - side panel (the display). Renders whatever state the background worker sends.
-import { loadCfg, usd, mcFmt } from './engine.js';
+import { loadCfg, usd, mcFmt, paperStats } from './engine.js';
 import { OPEN, SITES, B58 } from './sites.js';
 import { LEARN } from './learn.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
 const kv = (k, v, cls) => { const r = el('div', 'kv'); r.append(el('span', '', k), el('span', cls || '', v)); return r; };
-let state = { status: 'nocoin' }, cfg = loadCfg({}), lastKey = null, audio;
+let state = { status: 'nocoin' }, cfg = loadCfg({}), lastKey = null, lastPx = null, audio;
 
 const price = p => '$' + (p < 0.01 ? p.toPrecision(3) : p.toFixed(4));
 const pct = v => (v > 0 ? '+' : '') + Number(v).toFixed(2) + '%';
@@ -43,18 +43,35 @@ function render() {
     : s.status === 'stale' ? 'Data stale. Could not reach DexScreener.'
     : s.status === 'ok' && s.priceAge > 30 ? `Price unchanged for ${Math.round(s.priceAge)}s. The coin may be quiet or the feed lagging.` : '';
   $('status').textContent = msg; $('status').hidden = !msg;
+  // Header tags: DIP when a confirmed dip entry is on, LIVE/LAG from how old the newest trade and price actually are.
+  const dip = s.ind?.dip;
+  $('dipTag').hidden = dip == null;
+  if (dip != null) $('dipTag').title = `${dip.toFixed(1)}% below the 5m high, buyers stepping back in`;
+  const lag = s.flow?.lag, pxAge = s.priceAge ?? null, usesPage = /page/.test(s.ind?.src || '');
+  const quiet = usesPage && s.pageAge != null ? Math.max(0, s.pageAge) : Math.max(lag ?? 0, pxAge ?? 0);
+  const liveOk = s.status === 'ok' && quiet < 15;
+  const lt = $('liveTag');
+  lt.hidden = s.status !== 'ok';
+  lt.textContent = liveOk ? 'LIVE' : s.status === 'ok' ? `LAG ${Math.round(quiet)}s` : '';
+  lt.className = 'tag' + (liveOk ? ' live' : '');
+  lt.title = liveOk ? (usesPage ? 'The live price is read from this tab and is under 15s old' : 'Newest trade and price are both under 15s old')
+    : 'Trades or price are this old: wait before trusting a seconds-level read';
   renderQuality(s);
   pip('pDex', s.health?.dex, 8000, 'DexScreener price'); pip('pGt', s.health?.gt, 20000, 'GeckoTerminal trades'); pip('pRug', s.health?.rug, 400000, 'RugCheck');
 
-  gauge(s); renderWhy(s); renderPlan(s); drawChart(s); renderFlow(s); renderRisk(s); renderJournal(s); syncHold(); paintHold(); alertOn(s);
+  gauge(s); renderWhy(s); renderPlan(s); drawChart(s); drawLive(s); renderFlow(s); renderRisk(s); renderJournal(s); syncHold(); paintHold(); alertOn(s);
 
-  $('mc').textContent = d && d.mc ? mcFmt(d.mc) : '-';
+  $('mc').textContent = d && d.mc ? mcFmt(d.mc) + (d.mcFromFDV ? ' ≈FDV' : '') : '-';
+  $('mc').title = d?.mcFromFDV ? 'DexScreener only publishes FDV (total supply × price) for this token. The real market cap, which counts only the coins actually circulating, is lower. Stops and targets are percentages, so they are unaffected.' : '';
   const hd = s.hold, ok = hd && hd.pnl != null;
   $('pnl').textContent = ok ? `${pct(hd.pnl)} (${hd.mult.toFixed(2)}x)` : '-'; $('pnl').className = ok ? (hd.pnl >= 0 ? 'pos' : 'neg') : '';
   const m = s.model;
   $('fc').textContent = m ? `${Math.round(m.pUp * 100)}% up / ${Math.round(m.pDown * 100)}% down` : '-';
   $('fc').title = m ? `Chance of +${m.tp}% before -${m.sl}% within ${m.horizon} min. Normal: up ${Math.round(m.baseUp * 100)}%, down ${Math.round(m.baseDown * 100)}%. ${m.okUp || m.okDown ? 'Counted in the score, from ' + [...new Set([m.src?.up, m.src?.down].filter(Boolean))].join(' and ') + '.' : 'Did not beat chance in testing, so it is not counted.'}` : 'No model yet: the learner has not passed its tests and there is no model.json. A coin needs 16 minutes of chart. See the README.';
-  $('price').textContent = d ? price(d.price) : '-'; $('liq').textContent = d ? usd(d.liq) : '-';
+  const pxNow = d ? d.price : null;
+  $('price').textContent = pxNow != null ? price(pxNow) : '-';
+  if (pxNow != null && pxNow !== lastPx) { const pc = $('price'); pc.classList.remove('tick'); void pc.offsetWidth; if (lastPx != null) pc.classList.add('tick'); lastPx = pxNow; }
+  $('liq').textContent = d ? usd(d.liq) : '-';
   $('age').textContent = d && d.ageMin != null ? age(d.ageMin) : '-'; $('vol5').textContent = d ? usd(d.vol5) : '-';
   $('ratio').textContent = d ? `${d.buys} / ${d.sells} (${Math.round(d.buyRatio * 100)}% buys)` : '-';
   setPct($('ch5'), d ? d.ch5 : null); setPct($('ch1h'), d ? d.ch1h : null);
@@ -111,6 +128,18 @@ function drawChart(s) {
   for (const k of shown) svg.append(mk('line', { class: 'l-' + k, x1: 0, x2: 300, y1: Y(lv[k]).toFixed(1), y2: Y(lv[k]).toFixed(1) }));
   for (const [cl, arr] of [['es', c.s], ['ef', c.f], ['px', c.p]]) svg.append(mk('polyline', { class: cl, points: arr.map((v, i) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(' ') }));
 }
+function drawLive(s) {
+  const w = $('liveWrap'), svg = $('chartLive'), c = s.chart;
+  if (!c || !c.live || c.live.length < 6) { w.hidden = true; return; }
+  w.hidden = false;
+  let lo = Math.min(...c.live, ...c.liveE), hi = Math.max(...c.live, ...c.liveE);
+  if (!(hi - lo > hi * 1e-6)) { const m = hi * 0.01 || 1e-12; lo -= m; hi += m; }
+  const r = hi - lo, X = i => (i / (c.live.length - 1)) * 300, Y = v => 50 - ((v - lo) / r) * 44;
+  const mk = (tag, a) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in a) e.setAttribute(k, a[k]); return e; };
+  svg.replaceChildren();
+  svg.append(mk('polyline', { class: 'el', points: c.liveE.map((v, i) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(' ') }));
+  svg.append(mk('polyline', { class: 'px', points: c.live.map((v, i) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(' ') }));
+}
 function renderFlow(s) {
   const c = $('flow'), f = s.flow; c.replaceChildren(); c.hidden = s.status === 'nocoin' || s.status === 'loading' || !s.data;
   if (c.hidden) return;
@@ -120,7 +149,7 @@ function renderFlow(s) {
     b.style.width = (tot ? (w.buyUsd / tot) * 100 : 50) + '%'; r.style.width = (tot ? (w.sellUsd / tot) * 100 : 50) + '%'; bar.append(b, r);
     row.append(el('span', 'lab', lab), bar, el('span', 'val', `${usd(w.buyUsd)} / ${usd(w.sellUsd)}`)); c.append(row);
   }
-  c.append(el('p', 'mute', `${f.f60.buyers} buyers and ${f.f60.sellers} sellers in the last minute. Newest trade ${f.lag == null ? 'unknown' : Math.round(f.lag) + 's'} old.${f.gap ? ' Some trades were missed: flow may be understated.' : ''}${f.on ? '' : ' Trade feed paused: using DexScreener counts.'}`));
+  c.append(el('p', 'mute', `${f.f60.buyers} buyers and ${f.f60.sellers} sellers in the last minute. Newest trade ${f.lag == null ? 'unknown' : Math.round(f.lag) + 's'} old.${f.gap ? ' Some trades were missed: flow may be understated.' : ''}${f.on ? '' : ' Trade feed paused: using DexScreener counts.'}${/page/.test(s.ind?.src || '') ? ' The live price is read from this tab.' : ''}`));
 }
 function renderRisk(s) {
   const c = $('riskBox'), r = s.risk, h = s.holders; c.replaceChildren(); c.hidden = cfg.risk === 'off' || (!r && !h) || !s.data; if (c.hidden) return;
@@ -216,6 +245,27 @@ function renderMistakes() {
   c.append(el('p', 'mute', NOTE));
 }
 function showLearn(v) { learn = v || null; renderLearn(); renderPumps(); renderMistakes(); }
+
+// Paper autopilot: the worker books trades in storage; the panel reads paper_trades and shows the book.
+let paperBook = null;
+function renderPaper() {
+  const c = $('paperBook'), v = paperBook || []; c.replaceChildren();
+  if (!(cfg.autopilot || v.length)) { c.hidden = true; return; }
+  c.hidden = false;
+  const st = paperStats(v);
+  c.append(el('p', '', 'Paper autopilot'));
+  const open = v.find(t => t.close == null);
+  if (open) c.append(kv(`Open paper trade: ${open.sym}`, `${usd(open.sizeUsd)} at ${mcFmt(open.entryMc)}`));
+  if (st.n) {
+    c.append(kv('Closed trades', `${st.n}, ${Math.round(st.winRate * 100)}% positive`));
+    c.append(kv('Average / total net P/L', `${st.avgNet >= 0 ? '+' : ''}${st.avgNet.toFixed(1)}% / ${st.totalNet >= 0 ? '+' : ''}${st.totalNet.toFixed(1)}%`));
+  }
+  for (const t of v.filter(t => t.close != null).slice(-8).reverse())
+    c.append(kv(`${t.sym}, held ${Math.round((t.close - t.t) / 60000)}m`, `${t.net >= 0 ? '+' : ''}${t.net.toFixed(1)}% net`, t.net >= 0 ? 'pos' : 'neg'));
+  if (!st.n) c.append(el('p', 'mute', 'No closed paper trades yet. With the setting on, BUY opens one at the current market cap and SELL closes it.'));
+  else if (st.n < 10) c.append(el('p', 'mute', 'Under 10 closed trades: these numbers do not mean much yet.'));
+  c.append(el('p', 'mute', 'Paper only: no real order, no wallet, and it never clicks anything, including Simora.'));
+}
 
 // Pair watcher: background.js writes the newest Solana pools to storage about once a minute while the panel is open. Refresh asks for them now.
 let pairsAt = null, pairsBusy = false, pairsNote = '';
@@ -314,16 +364,17 @@ $('refresh').onclick = () => chrome.runtime.sendMessage({ type: 'REFRESH_NOW' })
 
 // Settings
 const FIELDS = ['minLiq', 'interval', 'need', 'stop', 'trail', 'posUsd', 'flowEvery', 'timeStop', 'rugKey', 'confirm', 'openOn', 'wallet'];
-function fillCfg(c) { for (const k of FIELDS) $(k).value = c[k]; $('riskMode').value = c.risk; $('sound').checked = !!c.sound; $('buyMore').checked = !!c.buyMore; }
-chrome.storage.local.get(['cfg', 'wallet_held']).then(({ cfg: saved, wallet_held }) => { cfg = loadCfg(saved); fillCfg(cfg); renderWallet(wallet_held); });
+function fillCfg(c) { for (const k of FIELDS) $(k).value = c[k]; $('riskMode').value = c.risk; $('sound').checked = !!c.sound; $('buyMore').checked = !!c.buyMore; $('autopilot').checked = !!c.autopilot; }
+chrome.storage.local.get(['cfg', 'wallet_held']).then(({ cfg: saved, wallet_held }) => { cfg = loadCfg(saved); fillCfg(cfg); renderWallet(wallet_held); renderPaper(); });
 function saveCfg() {
   const w = $('wallet').value.trim(), okW = !w || B58.test(w);   // an invalid address keeps the last valid one
   $('wallet').classList.toggle('bad', !okW);
   cfg = { v: 5, minLiq: +$('minLiq').value || 0, interval: +$('interval').value, need: +$('need').value, stop: +$('stop').value || 30, trail: +$('trail').value || 20,
-    risk: $('riskMode').value, posUsd: +$('posUsd').value || 100, flowEvery: +$('flowEvery').value || 3, timeStop: +$('timeStop').value || 10, rugKey: $('rugKey').value.trim(), sound: $('sound').checked, confirm: +$('confirm').value, buyMore: $('buyMore').checked, openOn: $('openOn').value, wallet: okW ? w : cfg.wallet || '' };
+    risk: $('riskMode').value, posUsd: +$('posUsd').value || 100, flowEvery: +$('flowEvery').value || 3, timeStop: +$('timeStop').value || 10, rugKey: $('rugKey').value.trim(), sound: $('sound').checked, confirm: +$('confirm').value, buyMore: $('buyMore').checked, openOn: $('openOn').value, wallet: okW ? w : cfg.wallet || '', autopilot: $('autopilot').checked };
   chrome.storage.local.set({ cfg });
+  renderPaper();
 }
-[...FIELDS, 'riskMode', 'sound', 'buyMore'].forEach(id => ($(id).onchange = saveCfg));
+[...FIELDS, 'riskMode', 'sound', 'buyMore', 'autopilot'].forEach(id => ($(id).onchange = saveCfg));
 document.addEventListener('click', () => { try { audio ??= new AudioContext(); audio.resume?.(); } catch (e) {} }, { once: true });
 
 chrome.storage.local.get('learn_view').then(({ learn_view }) => showLearn(learn_view));
@@ -332,8 +383,10 @@ chrome.storage.onChanged.addListener((c, area) => {
   if (area === 'local' && c.new_pairs) renderNewPairs(c.new_pairs.newValue);
   if (area === 'local' && state.mint && ('hold_' + state.mint) in c) reloadHeld();
   if (area === 'local' && c.wallet_held) renderWallet(c.wallet_held.newValue);
+  if (area === 'local' && c.paper_trades) { paperBook = c.paper_trades.newValue || []; renderPaper(); }
 });
 chrome.storage.local.get('new_pairs').then(({ new_pairs }) => renderNewPairs(new_pairs));
+chrome.storage.local.get('paper_trades').then(({ paper_trades }) => { paperBook = paper_trades || []; renderPaper(); });
 // Moving it to a PC: zipper.html reads these files (it runs as an extension page) and builds the zip in the browser.
 $('zipPc').onclick = () => chrome.tabs.create({ url: chrome.runtime.getURL('zipper.html') });
 connect();

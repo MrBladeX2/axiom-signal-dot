@@ -282,5 +282,44 @@ await test('a worker restart does not replay the SELL notification for the same 
   await LS.remove(['hold_' + PAIR]);
 });
 
+await test('a PAGE_TICK from the open tab lands on the tape and the state', async () => {
+  urlNow = `https://gmgn.ai/sol/token/${MINT}`;
+  const port2 = { onMessage: { addListener() {} }, onDisconnect: { addListener() {} } };   // the restarted worker has no panel port yet
+  listeners.connect(port2); await sleep(1800);
+  const s0 = last(); assert.equal(s0.status, 'ok', 'setup: no ok state'); assert.ok(s0.data.price > 0, 'setup: no price');
+  listeners.message({ type: 'PAGE_TICK', mint: MINT, price: s0.data.price * 0.99, t: Date.now() }, { tab: { id: 7 } }, () => {});
+  await sleep(1300);
+  const s = last();
+  assert.ok(s.pageAge != null && s.pageAge < 5, 'pageAge ' + s.pageAge);
+});
+await test('a page tick for another coin is not stored', async () => {
+  const a = last().pageAge; assert.ok(a != null && a > 1, 'setup: first tick missing, pageAge ' + a);
+  listeners.message({ type: 'PAGE_TICK', mint: 'AnotherCoinThatIsNotFollowed000000000x', price: 1, t: Date.now() }, { tab: { id: 7 } }, () => {});
+  await sleep(300);
+  assert.ok(last().pageAge >= 1, 'the foreign tick reset pageAge, so it was stored');
+});
+
+// ---------- paper autopilot ----------
+await test('paper autopilot: a paper holding that SELLs is booked and the hold freed', async () => {
+  store.local.cfg = { ...store.local.cfg, v: 5, confirm: 0, autopilot: true }; listeners.changed({ cfg: { newValue: store.local.cfg } }, 'local'); await sleep(300);
+  await LS.set({ ['hold_' + MINT]: { entryMc: price * 1e9 / 0.6, text: 'paper 100', since: Date.now() - 120000, paper: true } });   // down ~40%: past the stop
+  urlNow = 'https://example.com/'; listeners.activated({ tabId: 7 }); await sleep(300);   // off screen: the alarm path decides
+  await listeners.alarm({ name: 'hold' }); await sleep(600);
+  const t = (store.local.paper_trades || []).find(x => x.mint === MINT && x.close != null);
+  assert.ok(t, 'no paper trade was booked: ' + JSON.stringify(store.local.paper_trades));
+  assert.ok(t.pnl < -30, 'pnl ' + t.pnl); assert.ok(t.net <= t.pnl, 'net ' + t.net + ' vs pnl ' + t.pnl);
+  assert.equal(store.local['hold_' + MINT], undefined, 'the paper hold must be freed on close');
+  assert.equal(store.local['sellnot_' + MINT], undefined, 'no sellnot flag may outlive a closed paper trade');
+});
+await test('paper autopilot off: the same SELL books nothing and a manual holding stays', async () => {
+  const before = (store.local.paper_trades || []).length;
+  store.local.cfg = { ...store.local.cfg, autopilot: false }; listeners.changed({ cfg: { newValue: store.local.cfg } }, 'local'); await sleep(300);
+  await LS.set({ ['hold_' + MINT]: { entryMc: price * 1e9 / 0.6, text: 'manual', since: Date.now() - 120000 } });   // no paper flag: the user's own holding
+  await listeners.alarm({ name: 'hold' }); await sleep(600);
+  assert.equal((store.local.paper_trades || []).length, before, 'a non-paper holding must not be booked');
+  assert.ok(store.local['hold_' + MINT], 'a manual holding must not be freed by the autopilot');
+  await LS.remove(['hold_' + MINT]);
+});
+
 console.log(failures ? `\n${failures} failure(s)` : '\nsimulation passed');
 process.exit(failures ? 1 : 0);
