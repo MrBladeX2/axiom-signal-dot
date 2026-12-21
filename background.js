@@ -230,7 +230,7 @@ async function checkOffScreen(key) {
   if (h.hold.peak > prevPeak) { peakCache[key] = h.hold.peak; chrome.storage.local.set({ ['peak_' + key]: h.hold.peak }).catch(() => {}); }
   const paperGone = !!(hold.paper && h.signal === 'SELL');
   if (paperGone) {   // a paper position closes off screen too, then the hold is freed
-    await ensurePaper(); paperClose(P, key, d.mc, h.hold.exitImp, now); await savePaper();
+    await ensurePaper(); paperClose(P, key, d.mc, h.hold.exitImp, now, hold); await savePaper();
     holdCache[key] = null;
     await chrome.storage.local.remove(['hold_' + key, 'peak_' + key, 'sellnot_' + key]);
   }
@@ -298,7 +298,7 @@ async function refresh() {
       if (h.hold.peak > prevPeak) { peakCache[mint] = h.hold.peak; chrome.storage.local.set({ ['peak_' + mint]: h.hold.peak }); }
       sig = h.signal; reasons = [...h.reasons.map(txt => ({ txt })), ...base.why.slice(0, 4)]; holdInfo = h.hold; levels = h.levels;
       if (hold.paper && sig === 'SELL') {   // the autopilot's own position: book the trade and free the hold
-        await ensurePaper(); paperClose(P, mint, d.mc, h.hold.exitImp, now); await savePaper();
+        await ensurePaper(); paperClose(P, mint, d.mc, h.hold.exitImp, now, hold); await savePaper();
         holdCache[mint] = null; chrome.storage.local.remove(['hold_' + mint, 'peak_' + mint]).catch(() => {});
       }
     } else {

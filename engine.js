@@ -442,9 +442,15 @@ export function paperRecordOpen(book, { mint, sym, entryMc, sizeUsd, why }, now)
   if (book.length > PAPER_CAP) book.shift();   // the open trade is always the newest, so the oldest is closed
   return book[book.length - 1];
 }
-export function paperClose(book, mint, exitMc, exitImp, now) {
-  const t = book.find(x => x.mint === mint && x.close == null);
-  if (!t || !(exitMc > 0)) return null;
+export function paperClose(book, mint, exitMc, exitImp, now, fallback = {}) {
+  let t = book.find(x => x.mint === mint && x.close == null);
+  if (!t && !(exitMc > 0)) return null;
+  if (!t) {   // an orphan paper hold (no book entry): book it from the hold's own record, so the exit is still recorded
+    const entryMc = +fallback.entryMc || 0;
+    if (!(entryMc > 0)) return null;
+    t = { mint, sym: fallback.sym || '?', t: +fallback.since || now, entryMc, sizeUsd: +fallback.sizeUsd || null, why: 'opened outside the book', close: null, exitMc: null, pnl: null, net: null };
+    book.push(t);
+  }
   t.close = now; t.exitMc = exitMc;
   t.pnl = (exitMc / t.entryMc - 1) * 100;
   t.net = t.pnl - (exitImp || 0);
