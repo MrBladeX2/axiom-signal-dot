@@ -1,4 +1,4 @@
-# MintPulse v3.5.0
+# MintPulse v3.5.1
 
 A persistent side-panel dot for the coin you are viewing on **Axiom, GMGN, Terminal (Padre), Photon, BullX or DexScreener**: green BUY, red bearish SELL, amber WAIT / early WATCH, and position-aware HOLD / SELL / BUY MORE.
 It reads public market data only. No API key needed, no login, no wallet connection (an optional public address is read for balances only), no trades, and it never reads or touches any paper-trading extension (Simora included).
@@ -12,6 +12,10 @@ It reads public market data only. No API key needed, no login, no wallet connect
 2. `chrome://extensions` > **Developer mode** > **Load unpacked** (or the reload arrow if upgrading). Chrome 116 or newer.
 3. Open a coin on Axiom, click the toolbar icon. Your old settings carry over; new ones start at sensible defaults.
 4. **To move it to a PC:** open the panel and tap **Make a zip**. The page it opens reads these files and downloads `mintpulse.zip`; send that file to your PC, unzip it, and load the folder with **Load unpacked**. If your browser cannot save the zip there, the same page offers a single HTML file to open on the PC instead.
+
+## New in 3.5.1: the pair watcher checks every 30 seconds
+
+The newest-pairs list used to refresh once a minute, so a just-launched pair could wait up to a minute before appearing. The watcher now reads GeckoTerminal's newest pools every 30 seconds — one extra call a minute, which the shared GeckoTerminal budget (26 a minute in code against the API's public 30) covers with room for the trade feed at its 3-second default. The **Refresh** button still asks right away, and two things no setting can remove: GeckoTerminal lists a new pool a little after it is created, and DexScreener takes a minute or two to index one — until it does, a freshly opened coin says "No market data" and the dot keeps retrying every second.
 
 ## New in 3.5: paper autopilot (opt-in)
 
@@ -154,7 +158,7 @@ The same extension under a new name, because it reads more than Axiom. Nothing a
 | DexScreener | price (anchor and fallback), liquidity, market cap, 5m volume and counts | every 1 s (setting) | 300 / min |
 | GeckoTerminal trades | last 300 trades with side, USD size, wallet | every 3 s (setting) | 30 / min, shared |
 | GeckoTerminal candles and holders | 1m candles (1000 on the first look at a coin, for the learner; 120 after), top-10 holder share if available | 30 s / 3 min | (same 30 / min) |
-| GeckoTerminal new pools | newest Solana pools for the pair watcher | every 60 s | (same 30 / min) |
+| GeckoTerminal new pools | newest Solana pools for the pair watcher | every 30 s (3.5.1, was 60 s) | (same 30 / min) |
 | RugCheck | token safety report | every 2 min | free tier, optional key in Settings |
 | Solana public RPC | token balances of your wallet, only if you set a public address | every 60 s | public RPC limits |
 

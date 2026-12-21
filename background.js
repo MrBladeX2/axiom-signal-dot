@@ -158,7 +158,7 @@ async function resolveJournal(tape, d) {   // price the open follow-ups: the coi
 async function watchNewPairs() {
   const list = await F.newPools();
   await chrome.storage.local.set({ new_pairs: { at: Date.now(), list } });
-  (clocks.newpairs ??= { due: 0, busy: false }).due = Date.now() + 60000;   // a refresh now pushes the minute clock out, so it does not fire right behind it
+  (clocks.newpairs ??= { due: 0, busy: false }).due = Date.now() + 30000;   // a refresh now pushes the clock out, so it does not fire right behind it
   return list.length;
 }
 
@@ -347,7 +347,7 @@ async function tick() {
   every('save', LEARN.flushMs, saveLearn);          // background tasks: never block the price loop below
   every('fit', LEARN.refitMs, refitLearn);
   every('wallet', 60000, syncWallet);
-  every('newpairs', 60000, watchNewPairs);            // the pair watcher: one GeckoTerminal call a minute
+  every('newpairs', 30000, watchNewPairs);            // the pair watcher: one GeckoTerminal call every 30 s (budget: ~24 of 26/min with trades at 3 s)
   const s = await getState();
   lastTickAt = Date.now();
   if (s.mint && !s.paused) await refresh().catch(() => {});
