@@ -1,4 +1,4 @@
-# MintPulse v3.5.3
+# MintPulse v3.5.4
 
 A persistent side-panel dot for the coin you are viewing on **Axiom, GMGN, Terminal (Padre), Photon, BullX or DexScreener**: green BUY, red bearish SELL, amber WAIT / early WATCH, and position-aware HOLD / SELL / BUY MORE.
 It reads public market data only. No API key needed, no login, no wallet connection (an optional public address is read for balances only), no trades, and it never reads or touches any paper-trading extension (Simora included).
@@ -12,6 +12,15 @@ It reads public market data only. No API key needed, no login, no wallet connect
 2. `chrome://extensions` > **Developer mode** > **Load unpacked** (or the reload arrow if upgrading). Chrome 116 or newer.
 3. Open a coin on Axiom, click the toolbar icon. Your old settings carry over; new ones start at sensible defaults.
 4. **To move it to a PC:** open the panel and tap **Make a zip**. The page it opens reads these files and downloads `mintpulse.zip`; send that file to your PC, unzip it, and load the folder with **Load unpacked**. If your browser cannot save the zip there, the same page offers a single HTML file to open on the PC instead.
+
+## New in 3.5.4: while the indexers catch up, your terminal's price runs the chart
+
+The worst wait used to be a brand-new pair: DexScreener and GeckoTerminal take a minute or two to index one, and until then the panel said "No market data" and did nothing. Now:
+
+- **The price tap goes into guess mode.** The worker tells the page script "follow this mint, no verified price yet". With no API price to anchor on, the tap only locks onto an element whose whole text is one price-like number it has seen changing — the thing a price display does and other numbers mostly do not. Those prices flow into the chart, momentum and dip/breakout context at the page's speed, so you watch the move while the indexers catch up.
+- **It can never BUY or SELL in this state, by construction.** There is no liquidity, market cap, volume or trade flow for an unindexed pair, so at most one factor group can be positive, and the two-group rule blocks BUY (and its mirror blocks SELL) — the panel shows WAIT or a WATCH setup only. RugCheck and holder info still work from the mint alone and are shown.
+- **The panel says what is happening**: "The APIs have not indexed this pair yet. The chart and momentum run on your terminal's own price; flow, liquidity, market cap and the forecast wait for the indexers. Signals stay WAIT/WATCH until then." The moment DexScreener indexes the pool, the verified price takes over and the tap revalidates its lock against it.
+- **Honest limits of guess mode.** With no API price to check against, a wrong element (say, a fast-changing counter that also looks like a price) could put a wrong number on the chart while waiting. The state is marked page-only and cannot trade, so the worst case is a misleading line on the sparkline for a minute or two, not a signal. Once indexing completes, everything is anchored as usual.
 
 ## New in 3.5.3: fewer self-inflicted rate limits, gentler on slow networks
 

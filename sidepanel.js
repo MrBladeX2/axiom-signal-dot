@@ -39,6 +39,7 @@ function render() {
   $('sym').textContent = d ? d.symbol : 'No coin';
   $('meta').textContent = d ? `${d.ageMin != null ? age(d.ageMin) + ' old' : 'age unknown'}${d.dex ? ' on ' + d.dex : ''}` : 'Open a coin on Axiom, GMGN or Terminal';
   const msg = s.paused ? 'Paused: open Axiom, GMGN or Terminal to resume.'
+    : s.status === 'ok' && s.pageOnly ? 'The APIs have not indexed this pair yet. The chart and momentum run on your terminal\'s own price; flow, liquidity, market cap and the forecast wait for the indexers. Signals stay WAIT/WATCH until then.'
     : s.status === 'ratelimited' ? 'Rate limited. Retrying shortly. Data may be stale.'
     : s.status === 'stale' ? 'Data stale. Could not reach DexScreener.'
     : s.status === 'ok' && s.priceAge > 30 ? `Price unchanged for ${Math.round(s.priceAge)}s. The coin may be quiet or the feed lagging.` : '';
@@ -195,7 +196,7 @@ function renderLearn() {
   c.append(el('p', 'mute', 'Learns while this panel is open, from every coin you open.'));
 }
 function renderQuality(s) {
-  const q = s.coinQ; if (!q) return;
+  const q = s.coinQ; if (!q || s.pageOnly) return;   // page-only mode has its own, more urgent status line
   const st = s.status === 'ok' ? (q.enough ? 'Chart has enough real minutes for a model score on this coin.'
     : `Model score off for this coin: ${q.real} of ${q.need} real one-minute candles so far. New pairs and quiet minutes do not count. Every other factor still works.`)
     : null;

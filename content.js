@@ -49,12 +49,14 @@ setInterval(check, 500);
 // ---------- price tap: the open tab's own price display ----------
 const PRICE_RE = /^\$?\s?(\d{1,3}(?:,\d{3})*(?:\.\d+)?|\d+(?:\.\d+)?)$/;
 let anchor = null, locked = null, lastSent = 0, lastVal = null, scanPending = 0;
+const cand = new Map();   // guess mode: elements seen changing, until one qualifies as the price
 const val = t => { const m = PRICE_RE.exec(String(t).trim()); if (!m) return null; const n = +m[0].replace(/[$,\s]/g, ''); return n > 0 ? n : null; };
 const near = (n, a) => a > 0 && n >= 0.7 * a && n <= 1.4 * a;
+const guessOk = n => n > 0 && !!anchor && anchor.price === 0 && Date.now() - anchor.at < 15000;
 
-function tap(el) {   // read the locked element again; if it no longer holds a price near the anchor, unlock and rescan
-  const n = val(el.textContent);
-  if (n == null || !near(n, anchor?.price)) { locked = null; lastVal = null; return; }
+function tap(el) {   // read the locked element again; unlock when it stops holding a plausible price
+  const n = val(el.textContent), a = anchor?.price || 0;
+  if (n == null || (a > 0 ? !near(n, a) : !guessOk(n))) { locked = null; lastVal = null; return; }
   const now = Date.now();
   if (n !== lastVal && now - lastSent >= 250) {
     lastVal = n; lastSent = now;
@@ -64,9 +66,21 @@ function tap(el) {   // read the locked element again; if it no longer holds a p
 function consider(el) {
   if (locked || !el || el.nodeType !== 1 || !document.contains(el)) return;
   const n = val(el.textContent);
-  if (n == null || !near(n, anchor?.price)) return;
-  locked = { el, mint: anchor.mint };
-  tap(el);
+  if (n == null) return;
+  const a = anchor?.price || 0;
+  if (a > 0) {   // verified anchoring: only a value near the API price can be the coin
+    if (!near(n, a)) return;
+    locked = { el, mint: anchor.mint }; tap(el); return;
+  }
+  // guess mode (the APIs have not indexed this pair yet): no price to anchor on, so only trust an element
+  // whose whole text is one price-like number that has been seen changing. The worker marks the result
+  // page-only: it drives the chart and momentum, never a BUY or SELL.
+  if (!guessOk(n)) return;
+  const c = cand.get(el) || { last: n, changes: 0 };
+  if (c.last !== n) { c.changes++; c.last = n; }
+  cand.set(el, c);
+  if (cand.size > 80) cand.clear();
+  if (c.changes >= 2) { locked = { el, mint: anchor.mint, guess: true }; tap(el); }
 }
 function scanFrom(records) {
   if (!anchor || Date.now() - anchor.at > 15000) { locked = null; return; }   // no fresh anchor: do not guess
@@ -90,9 +104,11 @@ setInterval(() => { try { scanFrom([]); } catch (e) {} }, 1000);   // catch-up w
 // Lets the background re-ask when the user switches back to this tab.
 chrome.runtime.onMessage.addListener((m, _s, reply) => {
   if (m.type === 'GET_COIN') reply({ mint: needsDom() ? domCoin() : null });
-  else if (m.type === 'PAGE_ANCHOR' && m.price > 0) {   // the worker's own price: the tap's sanity anchor
-    if (!anchor || anchor.mint !== m.mint) { locked = null; lastVal = null; }
-    anchor = { mint: m.mint, price: +m.price, at: Date.now() };
+  else if (m.type === 'PAGE_ANCHOR' && m.price >= 0) {   // the worker's own price; 0 means "follow, not verified yet" (guess mode)
+    const p = +m.price || 0;
+    if (!anchor || anchor.mint !== m.mint) { locked = null; lastVal = null; cand.clear(); }
+    anchor = { mint: m.mint, price: p, at: Date.now() };
+    if (p > 0 && locked) { const n = val(locked.el.textContent); if (n == null || !near(n, p)) { locked = null; lastVal = null; cand.clear(); } }
     scanFrom([]); reply({});
   }
 });

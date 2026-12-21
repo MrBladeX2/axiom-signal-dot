@@ -249,6 +249,31 @@ function notifyExit(d, reasons, onScreen = true) {
 }
 
 // ---------- one pass of the 1 s loop (lite = re-run the engine on the freshest page price, no API call) ----------
+// ---------- page-only pass: the APIs have not indexed this pair yet ----------
+// The open terminal's own price (page ticks in guess mode) drives the chart and momentum. There is no liquidity,
+// market cap or flow, so by the two-group rule this state can only show WAIT or WATCH, never BUY or SELL, and the
+// panel says so. RugCheck and holder info work from the mint alone, so they are pulled as usual.
+function pageOnlyPass(tape, mint) {
+  const now = Date.now(), last = tape.pageTicks.length ? tape.pageTicks[tape.pageTicks.length - 1] : null;
+  if (!last || now - last[0] > 5000 || S.mint !== mint) return;   // the tap is not reading either: keep the "no market data" state
+  const d = { symbol: '?', dex: '', base: mint, pair: null, price: last[1], liq: 0, mc: 0, fdv: 0, mcFromFDV: false, vol5: 0, vol1h: 0, buys: 0, sells: 0, ch5: null, ch1h: null, created: 0, ageMin: null, buyRatio: 0 };
+  if (d.price !== tape.lastPrice) { tape.lastPrice = d.price; tape.priceChangedAt = now; }
+  tape.okAt = now;
+  if (cfg.risk !== 'off') maybe(tape, 'rug', 120000, () => pullRug(tape));
+  maybe(tape, 'info', 180000, () => pullInfo(tape));
+  const base = evaluate(tape, d, cfg, now);
+  tape.mem.buy = {};   // BUY is impossible here (one factor group at most), so keep the confirmation timer clean
+  badge(base.signal);
+  const R = base.risk;
+  setState({
+    status: 'ok', pageOnly: true, signal: base.signal, score: base.score, thr: base.thr, agree: base.agree, dq: base.dq,
+    reasons: [...(base.gate ? [{ txt: base.gate, warn: true }] : []), ...base.why.slice(0, 8)], data: d, plan: null,
+    risk: R ? { level: R.level, flags: R.flags, rugged: R.rugged } : tape.rug ? { level: tape.rug.level, flags: [], rugged: false } : null,
+    holders: tape.holders, hold: null, levels: null, chart: base.chart, model: null, ind: base.ind, flow: null,
+    priceAge: (now - tape.priceChangedAt) / 1000, pageAge: (now - last[0]) / 1000, health: F.health(), journal: null, updated: now
+  });
+}
+
 async function fetchTick(tape, mint) {   // one DexScreener poll, parsed; null after setting a failure state
   let raw = null;
   try {
@@ -269,7 +294,12 @@ async function fetchTick(tape, mint) {   // one DexScreener poll, parsed; null a
   }
   if (S.mint !== mint) return null;   // user switched coins mid-request
   if (!raw && tape.pair && S.data) { setState({ status: 'stale', health: F.health() }); return null; }   // a blank reply for a coin we already follow: keep the last data
-  if (!raw) { setState({ status: 'nodata', signal: null, data: null, reasons: [], health: F.health() }); return null; }
+  if (!raw) {
+    // Not indexed yet: put the price tap in guess mode, so the open terminal can still drive the chart while we wait.
+    if (activeTabId.id != null) chrome.tabs.sendMessage(activeTabId.id, { type: 'PAGE_ANCHOR', mint, price: 0 }).catch(() => {});
+    setState({ status: 'nodata', signal: null, data: null, reasons: [], health: F.health() });
+    return null;
+  }
   const d = F.parse(raw), now = Date.now();
   d.ageMin = d.created ? (now - d.created) / 60000 : null; d.buyRatio = d.buys + d.sells ? d.buys / (d.buys + d.sells) : 0;
   return d;
@@ -292,7 +322,7 @@ async function refresh(lite = false) {
       if (d.price !== tape.lastPrice) { tape.lastPrice = d.price; tape.priceChangedAt = now; }   // keep the quiet-price warning honest
     } else {
       d = await fetchTick(tape, mint);
-      if (!d) return;
+      if (!d) { pageOnlyPass(tape, mint); return; }   // not indexed yet: the terminal's own price can still run the chart
       now = Date.now();
       tape.lastD = d;
       tape.okAt = now;
@@ -348,7 +378,7 @@ async function refresh(lite = false) {
     const f = base.flow, list = await jLoad();
     if (S.mint !== mint) return;   // the user switched coins while we were reading storage: drop this result
     setState({
-      status: 'ok', signal: sig, score: base.score, thr: base.thr, agree: base.agree, dq: base.dq, reasons, data: d, plan: base.plan,
+      status: 'ok', pageOnly: false, signal: sig, score: base.score, thr: base.thr, agree: base.agree, dq: base.dq, reasons, data: d, plan: base.plan,
       risk: base.risk ? { level: base.risk.level, flags: base.risk.flags, rugged: base.risk.rugged } : tape.rug ? { level: tape.rug.level, flags: [], rugged: false } : null,
       holders: tape.holders, hold: holdInfo, levels, chart: base.chart, model: tape.model, ind: base.ind, coinQ: coinQuality(tape.candles, now),
       flow: f.f60 ? { f15: f.f15, f60: f.f60, f300: f.f300, on: f.haveFlow, lag: f.lag, gap: !!tape.gap && now - tape.gap < 120000 } : null,

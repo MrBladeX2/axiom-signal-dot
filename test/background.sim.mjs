@@ -309,6 +309,21 @@ await test('a page tick re-prices the panel without extra API calls', async () =
   assert.ok(hit, 'no state ever showed the page price: the lite pass did not run');
   assert.ok(calls.dexPair - before <= 3, 'lite passes must not fetch: ' + (calls.dexPair - before) + ' dex calls in the window');
 });
+await test('before the indexers catch up, the terminal price runs a pageOnly state that still cannot BUY or SELL', async () => {
+  const OTHER = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU';   // a mint the fake DexScreener has no pool for
+  urlNow = `https://gmgn.ai/sol/token/${OTHER}`; listeners.message({ type: 'PAGE', url: urlNow, dom: null }, { tab: { active: true } }, () => {}); await sleep(1500);
+  assert.equal(last().status, 'nodata', 'setup: an unindexed coin should say so');
+  listeners.message({ type: 'PAGE_TICK', mint: OTHER, price: 7e-4, t: Date.now() }, { tab: { id: 7 } }, () => {});
+  await sleep(800);
+  const s = last();
+  assert.equal(s.status, 'ok'); assert.equal(s.pageOnly, true);
+  assert.ok(Math.abs(s.data.price - 7e-4) < 1e-9, 'price ' + s.data.price);
+  assert.ok(['WAIT', 'WATCH'].includes(s.signal), 'signal ' + s.signal);
+  assert.equal(s.plan, null, 'no plan without a market cap');
+  urlNow = `https://gmgn.ai/sol/token/${MINT}`; listeners.message({ type: 'PAGE', url: urlNow, dom: null }, { tab: { active: true } }, () => {}); await sleep(1600);
+  assert.equal(last().pageOnly, false, 'the flag must clear once the APIs index the coin');
+  assert.equal(last().status, 'ok');
+});
 
 // ---------- paper autopilot ----------
 await test('paper autopilot: a paper holding that SELLs is booked and the hold freed', async () => {
