@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "MintPulse",
-  "version": "3.6.0",
+  "version": "3.6.1",
   "description": "Live BUY / WAIT / SELL dot for the coin you are viewing on Axiom, GMGN, Terminal, Photon, BullX or DexScreener, from real trades, order flow, chart and token-safety data.",
   "minimum_chrome_version": "116",
   "permissions": [

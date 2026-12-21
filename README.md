@@ -1,4 +1,4 @@
-# MintPulse v3.6.0
+# MintPulse v3.6.1
 
 A persistent side-panel dot for the coin you are viewing on **Axiom, GMGN, Terminal (Padre), Photon, BullX or DexScreener**: green BUY, red bearish SELL, amber WAIT / early WATCH, and position-aware HOLD / SELL / BUY MORE.
 It reads public market data only. No API key needed, no login, no wallet connection (an optional public address is read for balances only), no trades, and it never reads or touches any paper-trading extension (Simora included).
@@ -13,14 +13,18 @@ It reads public market data only. No API key needed, no login, no wallet connect
 3. Open a coin on Axiom, click the toolbar icon. Your old settings carry over; new ones start at sensible defaults.
 4. **To move it to a PC:** open the panel and tap **Make a zip**. The page it opens reads these files and downloads `mintpulse.zip`; send that file to your PC, unzip it, and load the folder with **Load unpacked**. If your browser cannot save the zip there, the same page offers a single HTML file to open on the PC instead.
 
+## New in 3.6.1: the chart twins scan runs every second, on the live window
+
+The twins scan sat on the candle clock (once a minute) and read only *closed* candles, so its numbers could not change between minute boundaries. It now runs every second, and its window is live: closed minute candles plus the forming minute built from the freshest prices (trades, the open tab's price, the API ticks), the same window the 1-minute trend uses. To be clear about every clock in the bot: the **price and signal loop is and was 1 second** (Settings > Price refresh), the trade feed polls every 3 seconds, and the candles are fetched once a minute because a minute bar only changes once a minute — only the twins read that fetch.
+
 ## New in 3.6: chart twins — this chart against every candle you have watched
 
 A new **Chart twins** card answers a different question from the model: not "what does a fitted rule say", but "what actually happened, historically, to charts that looked like this one?"
 
-- **How it works.** The pooled learner already stores labelled one-minute candles from every coin you have opened: 14 chart features plus what happened next (target hit first, stop hit first, pumped). On each candle pull the current chart's last 16 candles are reduced to the same 14 features, standardized against the fitted model's spread (or the pool's own when no model is fitted), and the **40 closest moments across all stored coins** are found. The card shows how many went up first, down first, pumped soon after, how many distinct coins they came from, and a **lean**: bullish or bearish when the up/down split differs by at least 15 points of the 40, otherwise "mixed — no read".
+- **How it works.** The pooled learner already stores labelled one-minute candles from every coin you have opened: 14 chart features plus what happened next (target hit first, stop hit first, pumped). Every second the current chart's live last-16-candle window is reduced to the same 14 features, standardized against the fitted model's spread (or the pool's own when no model is fitted), and the **40 closest moments across all stored coins** are found. The card shows how many went up first, down first, pumped soon after, how many distinct coins they came from, and a **lean**: bullish or bearish when the up/down split differs by at least 15 points of the 40, otherwise "mixed — no read".
 - **It is deliberately not counted in the score.** The gated learner remains the only chart-history input that moves the score, because it is the only one that has beaten chance on coins it never saw. Twins are a raw read, shown so you can judge; if the journal later shows the lean is informative, gating it into the model group would be the next step — not before.
 - **Its limits, stated on the card.** Correlation from charts you have opened, not a forecast; your watched coins are a biased sample (hot coins, mostly); and a fresh install shows nothing until about 40 labelled candles exist.
-- **Cost.** One scan per candle pull (once a minute per open coin) over the stored pool — no extra API calls.
+- **Cost.** One scan per second on the live window (3.6.1) over the stored pool — no extra API calls.
 
 ## New in 3.5.4: while the indexers catch up, your terminal's price runs the chart
 

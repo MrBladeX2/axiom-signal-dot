@@ -2,7 +2,7 @@
 // Polls DexScreener every second for price, plus GeckoTerminal trades (every few seconds), 1m candles and RugCheck on slower
 // clocks, runs the engine, and sends the result to the side panel. No trading, no wallet, no Simora access.
 // The pooled learner learns while the panel is open. While a coin is held, an alarm checks it in the background for SELL.
-import { loadCfg, evaluate, holdEval, settleBuy, mergeTrades, modelPredict, jAdd, jDue, jResolve, jStats, trackAfter, paperShouldOpen, paperRecordOpen, paperClose, chartTwins } from './engine.js';
+import { loadCfg, evaluate, holdEval, settleBuy, mergeTrades, modelPredict, modelFeats, dense, bars, jAdd, jDue, jResolve, jStats, trackAfter, paperShouldOpen, paperRecordOpen, paperClose, chartTwins } from './engine.js';
 import { LEARN, labelCoin, closed, snapshot, addRows, fitGate, pickModel, pumpExplain, mistakeCard, coinQuality, saveLearned } from './learn.js';
 import * as F from './feeds.js';
 import { siteOf, coinFromUrl, B58 } from './sites.js';
@@ -59,13 +59,24 @@ async function pullCandles(tape) {
   await learnFrom(tape, rows);
   const c = closed(tape.candles);
   tape.model = pickModel(L.model ? modelPredict(L.model, c) : null, modelPredict(await loadModel(), c));
-  await scanTwins(tape);                             // chart twins: the pooled candles scanned for similar moments
 }
 // Chart twins need the learner's samples in memory; the result lands on the tape and reaches the panel with the next state.
-async function scanTwins(tape) {
+// The window is live: closed minute candles plus the forming minute built from the freshest prices, so the scan
+// changes every second, not once a minute.
+function liveRows(tape, now) {
+  const cur = Math.floor(now / 60000) * 60, gt = (tape.candles || []).filter(c => c[0] < cur);
+  if (gt.length < 16) return null;
+  const events = [];
+  for (const t of tape.trades || []) if (t.t >= now - 130000 && t.p > 0) events.push([t.t, t.p]);
+  for (const k of tape.pageTicks || []) if (k[0] >= now - 130000) events.push([k[0], k[1]]);
+  for (const k of tape.ticks || []) if (k[0] >= now - 130000) events.push([k[0], k[1]]);
+  events.sort((a, b) => a[0] - b[0]);
+  return dense(gt).concat(bars(events, 60, now, 2).filter(b => b[0] >= cur));
+}
+async function scanTwins(tape, now) {
   await loadLearn();
-  const snap = snapshot(tape.candles);
-  tape.twins = chartTwins(snap?.f, L.samples, L.model ? L.model.std : null);
+  const rows = liveRows(tape, now);
+  tape.twins = rows && rows.length >= 16 ? chartTwins(modelFeats(rows), L.samples, L.model ? L.model.std : null) : null;
 }
 const pullRug = async tape => { tape.rug = (await F.rugReport(tape.base, cfg.rugKey)) || tape.rug; };
 const pullInfo = async tape => { tape.holders = (await F.gtHolders(tape.base).catch(() => null)) || tape.holders; };
@@ -345,6 +356,7 @@ async function refresh(lite = false) {
     if (cfg.risk !== 'off') maybe(tape, 'rug', 120000, () => pullRug(tape));
     maybe(tape, 'info', 180000, () => pullInfo(tape));
     maybe(tape, 'journal', 15000, () => resolveJournal(tape, d));
+    maybe(tape, 'twins', 1000, () => scanTwins(tape, now));   // chart twins: rescan every second on the live window
 
     const base = evaluate(tape, d, cfg, now);
     const hold = await holdOf(mint);
