@@ -1,4 +1,4 @@
-# MintPulse v3.5.2
+# MintPulse v3.5.3
 
 A persistent side-panel dot for the coin you are viewing on **Axiom, GMGN, Terminal (Padre), Photon, BullX or DexScreener**: green BUY, red bearish SELL, amber WAIT / early WATCH, and position-aware HOLD / SELL / BUY MORE.
 It reads public market data only. No API key needed, no login, no wallet connection (an optional public address is read for balances only), no trades, and it never reads or touches any paper-trading extension (Simora included).
@@ -12,6 +12,15 @@ It reads public market data only. No API key needed, no login, no wallet connect
 2. `chrome://extensions` > **Developer mode** > **Load unpacked** (or the reload arrow if upgrading). Chrome 116 or newer.
 3. Open a coin on Axiom, click the toolbar icon. Your old settings carry over; new ones start at sensible defaults.
 4. **To move it to a PC:** open the panel and tap **Make a zip**. The page it opens reads these files and downloads `mintpulse.zip`; send that file to your PC, unzip it, and load the folder with **Load unpacked**. If your browser cannot save the zip there, the same page offers a single HTML file to open on the PC instead.
+
+## New in 3.5.3: fewer self-inflicted rate limits, gentler on slow networks
+
+Connection trouble on GeckoTerminal (which the new-pairs list, the trade feed and the candles all share) had two causes this extension could control:
+
+- **The candle poll was half the budget for no gain.** The 1-minute candles were read every 30 s although a minute bar only changes once a minute. They are now read every 60 s, freeing one GeckoTerminal call a minute — the trade feed and the new-pairs list, the two things a rate limit actually hurts, sit further from the cap.
+- **A slow network no longer spirals.** A request that timed out used to enter the same 1 s → 2 s → 4 s → … pause ramp as a hard network failure, so a sluggish connection quickly parked the whole source for up to 10 s at a time. A timeout is usually a slow response, not an outage: it now pauses that source for a flat 2 s. Hard failures (connection refused, 5xx) keep the ramp.
+
+What no code can remove: GeckoTerminal's public limit is per IP and shared with everything else on the network, so 429s still happen; when one does, only that source pauses (for its Retry-After) and the card or the status line says so.
 
 ## New in 3.5.2: less lag between the page and the dot
 
@@ -165,7 +174,7 @@ The same extension under a new name, because it reads more than Axiom. Nothing a
 | The open tab (3.4) | the live price from the site's own display, anchored against the API price | with every change, up to ~4/s | none: it reads the page you already have open |
 | DexScreener | price (anchor and fallback), liquidity, market cap, 5m volume and counts | every 1 s (setting) | 300 / min |
 | GeckoTerminal trades | last 300 trades with side, USD size, wallet | every 3 s (setting) | 30 / min, shared |
-| GeckoTerminal candles and holders | 1m candles (1000 on the first look at a coin, for the learner; 120 after), top-10 holder share if available | 30 s / 3 min | (same 30 / min) |
+| GeckoTerminal candles and holders | 1m candles (1000 on the first look at a coin, for the learner; 120 after), top-10 holder share if available | 60 s / 3 min (3.5.3: candles went 30 s → 60 s, since minute bars change once a minute) | (same 30 / min) |
 | GeckoTerminal new pools | newest Solana pools for the pair watcher | every 30 s (3.5.1, was 60 s) | (same 30 / min) |
 | RugCheck | token safety report | every 2 min | free tier, optional key in Settings |
 | Solana public RPC | token balances of your wallet, only if you set a public address | every 60 s | public RPC limits |

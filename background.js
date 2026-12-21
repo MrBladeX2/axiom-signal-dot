@@ -304,7 +304,7 @@ async function refresh(lite = false) {
       tape.lastLiq = d.liq;
     }
     maybe(tape, 'trades', cfg.flowEvery * 1000, () => pullTrades(tape));
-    maybe(tape, 'candles', 30000, () => pullCandles(tape));
+    maybe(tape, 'candles', 60000, () => pullCandles(tape));   // minute bars polled once a minute: no information lost, one GT call a minute freed
     if (cfg.risk !== 'off') maybe(tape, 'rug', 120000, () => pullRug(tape));
     maybe(tape, 'info', 180000, () => pullInfo(tape));
     maybe(tape, 'journal', 15000, () => resolveJournal(tape, d));

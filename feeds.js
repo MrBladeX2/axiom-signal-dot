@@ -23,7 +23,9 @@ async function http(k, url, headers, body) {
     if (r.status >= 500) { holdOff(h, backoffMs(h), 503); throw Object.assign(new Error('HTTP ' + r.status), { status: 503 }); }
     if (!r.ok) throw Object.assign(new Error('HTTP ' + r.status), { status: r.status });
     const j = await r.json(); h.okAt = Date.now(); h.err = null; h.fails = 0; return j;
-  } catch (e) { h.err = e.message || String(e); if (!e.status) holdOff(h, backoffMs(h), 503); throw e; }   // network error or timeout: pause this host
+  } catch (e) { h.err = e.message || String(e);
+    if (!e.status) holdOff(h, e.name === 'TimeoutError' ? 2000 : backoffMs(h), 503);   // a timeout is usually a slow network, not an outage: a flat short pause instead of a ramp that ends in long ones
+    throw e; }
 }
 
 // ---------- DexScreener (price, liquidity, market cap, 5m counts) ----------
