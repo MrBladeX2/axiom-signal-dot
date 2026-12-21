@@ -2,7 +2,7 @@
 // Polls DexScreener every second for price, plus GeckoTerminal trades (every few seconds), 1m candles and RugCheck on slower
 // clocks, runs the engine, and sends the result to the side panel. No trading, no wallet, no Simora access.
 // The pooled learner learns while the panel is open. While a coin is held, an alarm checks it in the background for SELL.
-import { loadCfg, evaluate, holdEval, settleBuy, mergeTrades, modelPredict, jAdd, jDue, jResolve, jStats, trackAfter, paperShouldOpen, paperRecordOpen, paperClose } from './engine.js';
+import { loadCfg, evaluate, holdEval, settleBuy, mergeTrades, modelPredict, jAdd, jDue, jResolve, jStats, trackAfter, paperShouldOpen, paperRecordOpen, paperClose, chartTwins } from './engine.js';
 import { LEARN, labelCoin, closed, snapshot, addRows, fitGate, pickModel, pumpExplain, mistakeCard, coinQuality, saveLearned } from './learn.js';
 import * as F from './feeds.js';
 import { siteOf, coinFromUrl, B58 } from './sites.js';
@@ -32,7 +32,7 @@ function badge(sig) {
 }
 
 // ---------- per-coin data held in memory ----------
-const newTape = mint => ({ mint, pair: null, base: mint, ticks: [], pageTicks: [], trades: [], candles: [], liqs: [], rug: null, holders: null, model: null, learned: false, lastD: null,
+const newTape = mint => ({ mint, pair: null, base: mint, ticks: [], pageTicks: [], trades: [], candles: [], liqs: [], rug: null, holders: null, model: null, learned: false, lastD: null, twins: null,
   tradesAt: 0, okAt: 0, priceChangedAt: 0, lastPrice: 0, lastLiq: 0, gap: 0, sig: null, mem: { buy: {}, hold: {} }, watchSell: null, due: {}, run: {} });
 const tapeFor = mint => (T && T.mint === mint ? T : (T = newTape(mint)));
 function maybe(tape, name, every, fn) {   // run a slow task on its own clock, never two at once, never blocking the 1 s price loop
@@ -59,6 +59,13 @@ async function pullCandles(tape) {
   await learnFrom(tape, rows);
   const c = closed(tape.candles);
   tape.model = pickModel(L.model ? modelPredict(L.model, c) : null, modelPredict(await loadModel(), c));
+  await scanTwins(tape);                             // chart twins: the pooled candles scanned for similar moments
+}
+// Chart twins need the learner's samples in memory; the result lands on the tape and reaches the panel with the next state.
+async function scanTwins(tape) {
+  await loadLearn();
+  const snap = snapshot(tape.candles);
+  tape.twins = chartTwins(snap?.f, L.samples, L.model ? L.model.std : null);
 }
 const pullRug = async tape => { tape.rug = (await F.rugReport(tape.base, cfg.rugKey)) || tape.rug; };
 const pullInfo = async tape => { tape.holders = (await F.gtHolders(tape.base).catch(() => null)) || tape.holders; };
@@ -380,7 +387,7 @@ async function refresh(lite = false) {
     setState({
       status: 'ok', pageOnly: false, signal: sig, score: base.score, thr: base.thr, agree: base.agree, dq: base.dq, reasons, data: d, plan: base.plan,
       risk: base.risk ? { level: base.risk.level, flags: base.risk.flags, rugged: base.risk.rugged } : tape.rug ? { level: tape.rug.level, flags: [], rugged: false } : null,
-      holders: tape.holders, hold: holdInfo, levels, chart: base.chart, model: tape.model, ind: base.ind, coinQ: coinQuality(tape.candles, now),
+      holders: tape.holders, hold: holdInfo, levels, chart: base.chart, model: tape.model, ind: base.ind, coinQ: coinQuality(tape.candles, now), twins: tape.twins,
       flow: f.f60 ? { f15: f.f15, f60: f.f60, f300: f.f300, on: f.haveFlow, lag: f.lag, gap: !!tape.gap && now - tape.gap < 120000 } : null,
       priceAge: (now - tape.priceChangedAt) / 1000, pageAge: tape.pageTicks.length ? (now - tape.pageTicks[tape.pageTicks.length - 1][0]) / 1000 : null,
       health: F.health(), journal: { buy: jStats(list, 'BUY'), sell: jStats(list, 'SELL'), add: jStats(list, 'ADD') }, updated: now

@@ -134,6 +134,10 @@ await test('order flow, risk and holders reach the panel', () => {
   const s = last(); assert.ok(s.flow && s.flow.on && s.flow.f60.n > 20, 'flow ' + JSON.stringify(s.flow && s.flow.f60?.n));
   assert.equal(s.risk.level, 'good'); assert.equal(s.holders.top10, 31.5); assert.ok(s.reasons.length > 0); assert.equal(s.dq, 'full');
 });
+await test('chart twins: the pooled candles are scanned and reach the panel', () => {
+  const s = last(); assert.ok(s.twins && s.twins.n >= 40, 'twins ' + JSON.stringify(s.twins));
+  assert.ok(['bullish', 'bearish', 'mixed', 'too few'].includes(s.twins.lean), 'lean ' + s.twins.lean);
+});
 await test('holding mode: exit levels and P/L appear, journal exists', async () => {
   await LS.set({ ['hold_' + MINT]: { entryMc: price * 1e9 / 1.5, text: '66k', since: Date.now() - 120000 } });
   listeners.message({ type: 'REFRESH_NOW' }, {}, () => {});

@@ -60,7 +60,7 @@ function render() {
   renderQuality(s);
   pip('pDex', s.health?.dex, 8000, 'DexScreener price'); pip('pGt', s.health?.gt, 20000, 'GeckoTerminal trades'); pip('pRug', s.health?.rug, 400000, 'RugCheck');
 
-  gauge(s); renderWhy(s); renderPlan(s); drawChart(s); drawLive(s); renderFlow(s); renderRisk(s); renderJournal(s); syncHold(); paintHold(); alertOn(s);
+  gauge(s); renderWhy(s); renderPlan(s); drawChart(s); drawLive(s); renderFlow(s); renderRisk(s); renderJournal(s); renderTwins(s); syncHold(); paintHold(); alertOn(s);
 
   $('mc').textContent = d && d.mc ? mcFmt(d.mc) + (d.mcFromFDV ? ' ≈FDV' : '') : '-';
   $('mc').title = d?.mcFromFDV ? 'DexScreener only publishes FDV (total supply × price) for this token. The real market cap, which counts only the coins actually circulating, is lower. Stops and targets are percentages, so they are unaffected.' : '';
@@ -246,6 +246,22 @@ function renderMistakes() {
   c.append(el('p', 'mute', NOTE));
 }
 function showLearn(v) { learn = v || null; renderLearn(); renderPumps(); renderMistakes(); }
+
+// Chart twins: the worker scans the pooled learner's candles for moments closest to this chart; informational only.
+function renderTwins(s) {
+  const c = $('twins'), t = s.twins; c.replaceChildren();
+  if (!t || !t.n) { c.hidden = true; return; }
+  c.hidden = false;
+  c.append(el('p', '', 'Chart twins'));
+  c.append(el('p', 'mute', `The ${t.n} closest moments in the candles already watched (from ${t.coins} coins), compared with this chart's last 16 candles.`));
+  const pc = v => Math.round(v * 100) + '%';
+  c.append(kv('Went up first (target before stop)', `${pc(t.up / t.n)} (${t.up})`, t.up > t.down ? 'pos' : ''));
+  c.append(kv('Went down first (stop before target)', `${pc(t.down / t.n)} (${t.down})`, t.down > t.up ? 'neg' : ''));
+  if (t.pump) c.append(kv('Pumped soon after', `${pc(t.pump / t.n)} (${t.pump})`));
+  c.append(kv('Lean', { bullish: 'bullish', bearish: 'bearish', mixed: 'mixed — no read', 'too few': 'too few twins to read' }[t.lean] || t.lean,
+    t.lean === 'bullish' ? 'pos' : t.lean === 'bearish' ? 'neg' : ''));
+  c.append(el('p', 'mute', 'Correlation from charts you have opened, not a forecast. Your watched coins are a biased sample. It is deliberately not counted in the score.'));
+}
 
 // Paper autopilot: the worker books trades in storage; the panel reads paper_trades and shows the book.
 let paperBook = null;

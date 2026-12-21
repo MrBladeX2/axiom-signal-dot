@@ -461,3 +461,30 @@ export function paperStats(book) {
   const n = closed.length, wins = closed.filter(t => t.net > 0).length;
   return { n, open: book.length - n, winRate: n ? wins / n : null, avgNet: n ? mean(closed.map(t => t.net)) : null, totalNet: n ? sum(closed.map(t => t.net)) : null };
 }
+
+// ---------- chart twins: what happened to the closest historical chart moments ----------
+// A k-nearest-neighbour scan over the pooled learner's labelled candles: the current chart's 14 features against
+// every stored moment, standardized by the fitted model's spread (or the pool's own when no model is fitted).
+// Informational only — it is deliberately not counted in the score; the gated learner remains the only
+// chart-history input there. The samples come from coins the user opened, so they are a biased pool.
+export const TWINS_K = 40, TWINS_MIN = 40, TWINS_LEAN = 0.15;
+export function chartTwins(f, samples, std = null) {
+  if (!Array.isArray(f) || f.length !== 14) return null;
+  const pool = samples.filter(s => Array.isArray(s.f) && s.f.length === 14);
+  if (pool.length < TWINS_MIN) return null;
+  let sd = Array.isArray(std) && std.length === 14 ? std.slice() : null;
+  if (!sd) {
+    const m = new Array(14).fill(0);
+    for (const s of pool) for (let i = 0; i < 14; i++) m[i] += s.f[i];
+    for (let i = 0; i < 14; i++) m[i] /= pool.length;
+    sd = new Array(14).fill(0);
+    for (const s of pool) for (let i = 0; i < 14; i++) sd[i] += (s.f[i] - m[i]) ** 2;
+    for (let i = 0; i < 14; i++) sd[i] = Math.max(Math.sqrt(sd[i] / pool.length), 1e-6);
+  } else for (let i = 0; i < 14; i++) if (!(sd[i] > 1e-9)) sd[i] = 1e-6;
+  const d = s => { let e = 0; for (let i = 0; i < 14; i++) { const z = (f[i] - s.f[i]) / sd[i]; e += z * z; } return e; };
+  const near = pool.map(s => [d(s), s]).sort((a, b) => a[0] - b[0]).slice(0, TWINS_K);
+  const up = near.filter(([, s]) => s.u === 1).length, down = near.filter(([, s]) => s.d === 1).length, pump = near.filter(([, s]) => s.p === 1).length;
+  const diff = up - down, n = near.length;
+  return { n, up, down, pump, coins: new Set(near.map(([, s]) => s.m)).size,
+    lean: n < 20 ? 'too few' : diff >= TWINS_LEAN * n ? 'bullish' : diff <= -TWINS_LEAN * n ? 'bearish' : 'mixed' };
+}

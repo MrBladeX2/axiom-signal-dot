@@ -3,7 +3,7 @@
 // (BUY on a clean trend, bearish SELL and early WATCH setups, quiet on noise, exits when it should).
 // They say nothing about real-world profitability: use the in-panel journal for that.
 import assert from 'node:assert/strict';
-import { loadCfg, evaluate, holdEval, settleBuy, trackAfter, flow, bars, mergeTrades, riskPts, jAdd, jDue, jResolve, jStats, modelPredict, ema, rsi, atr, dense, priceAt, paperShouldOpen, paperRecordOpen, paperClose, paperStats } from '../engine.js';
+import { loadCfg, evaluate, holdEval, settleBuy, trackAfter, flow, bars, mergeTrades, riskPts, jAdd, jDue, jResolve, jStats, modelPredict, ema, rsi, atr, dense, priceAt, paperShouldOpen, paperRecordOpen, paperClose, paperStats, chartTwins } from '../engine.js';
 import { parseTrades, parse, parseRug } from '../feeds.js';
 
 let fails = 0;
@@ -225,6 +225,27 @@ test('a page read far from the API price is rejected as a wrong element', () => 
   const res = evaluate(m.tape, m.d, cfg, NOW);
   assert.ok(!/page/.test(res.ind.src), 'src ' + res.ind.src);
   assert.ok(Math.abs(res.ind.mom15 ?? 0) < 40, 'mom15 ' + res.ind.mom15);
+});
+
+// ---------- chart twins: nearest moments in the pooled candles ----------
+test('chart twins: the closest pooled moments read a lean, with guards', () => {
+  const z13 = Array(13).fill(0);
+  const pool = [];
+  for (let i = 0; i < 40; i++) pool.push({ m: 'A' + (i % 4), f: [1, ...z13], u: 1, d: 0, p: 0 });
+  for (let i = 0; i < 40; i++) pool.push({ m: 'B' + (i % 5), f: [-1, ...z13], u: 0, d: 1, p: i < 5 ? 1 : 0 });
+  const bull = chartTwins([0.9, ...z13], pool);
+  assert.equal(bull.n, 40); assert.equal(bull.up, 40); assert.equal(bull.down, 0); assert.equal(bull.pump, 0);
+  assert.equal(bull.coins, 4); assert.equal(bull.lean, 'bullish');
+  const bear = chartTwins([-0.9, ...z13], pool);
+  assert.equal(bear.up, 0); assert.equal(bear.down, 40); assert.equal(bear.pump, 5); assert.equal(bear.lean, 'bearish'); assert.equal(bear.coins, 5);
+  const mixedPool = [];
+  for (let i = 0; i < 18; i++) mixedPool.push({ m: 'A' + (i % 4), f: [1, ...z13], u: 1, d: 0, p: 0 });
+  for (let i = 0; i < 50; i++) mixedPool.push({ m: 'B' + (i % 5), f: [-1, ...z13], u: 0, d: 1, p: i < 5 ? 1 : 0 });
+  const mix = chartTwins([0.9, ...z13], mixedPool);
+  assert.equal(mix.up, 18); assert.equal(mix.down, 22); assert.equal(mix.pump, 5); assert.equal(mix.coins, 9); assert.equal(mix.lean, 'mixed');
+  assert.equal(chartTwins(null, pool), null);
+  assert.equal(chartTwins([0.9, ...z13], [{ m: 'x', f: [1, 0] }]), null, 'not enough history');
+  assert.equal(chartTwins([0.9, ...z13], Array.from({ length: 39 }, (_, i) => ({ m: 'x' + i, f: [1, ...z13], u: 1, d: 0, p: 0 }))), null, '39 samples is below the floor');
 });
 
 // ---------- paper autopilot: open rules, close maths, stats ----------
