@@ -17,7 +17,7 @@ async function http(k, url, headers, body) {
   h.calls.push(now);
   const t0 = performance.now();
   try {
-    const r = await fetch(url, { cache: 'no-store', headers, method: body ? 'POST' : 'GET', body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(8000) });
+    const r = await fetch(url, { cache: 'no-store', headers, method: body ? 'POST' : 'GET', body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(5000) });
     h.lat = Math.round(performance.now() - t0);
     if (r.status === 429) { const ra = +r.headers.get('retry-after'); holdOff(h, ra > 0 ? ra * 1000 : 30000, 429); throw Object.assign(new Error('HTTP 429'), { status: 429 }); }
     if (r.status >= 500) { holdOff(h, backoffMs(h), 503); throw Object.assign(new Error('HTTP ' + r.status), { status: 503 }); }

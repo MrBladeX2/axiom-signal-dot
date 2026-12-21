@@ -149,7 +149,7 @@ function renderFlow(s) {
     b.style.width = (tot ? (w.buyUsd / tot) * 100 : 50) + '%'; r.style.width = (tot ? (w.sellUsd / tot) * 100 : 50) + '%'; bar.append(b, r);
     row.append(el('span', 'lab', lab), bar, el('span', 'val', `${usd(w.buyUsd)} / ${usd(w.sellUsd)}`)); c.append(row);
   }
-  c.append(el('p', 'mute', `${f.f60.buyers} buyers and ${f.f60.sellers} sellers in the last minute. Newest trade ${f.lag == null ? 'unknown' : Math.round(f.lag) + 's'} old.${f.gap ? ' Some trades were missed: flow may be understated.' : ''}${f.on ? '' : ' Trade feed paused: using DexScreener counts.'}${/page/.test(s.ind?.src || '') ? ' The live price is read from this tab.' : ''}`));
+  c.append(el('p', 'mute', `${f.f60.buyers} buyers and ${f.f60.sellers} sellers in the last minute. Newest trade ${f.lag == null ? 'unknown' : Math.round(f.lag) + 's'} old.${f.gap ? ' Some trades were missed: flow may be understated.' : ''}${f.on ? '' : ' Trade feed paused: using DexScreener counts.'}${/page/.test(s.ind?.src || '') ? ' The live price is read from this tab.' : f.on ? ' The page tap is not reading this site, so the live price comes from the APIs, which run a few seconds behind the chart. Tell me the page URL if this stays.' : ''}`));
 }
 function renderRisk(s) {
   const c = $('riskBox'), r = s.risk, h = s.holders; c.replaceChildren(); c.hidden = cfg.risk === 'off' || (!r && !h) || !s.data; if (c.hidden) return;

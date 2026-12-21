@@ -10,7 +10,7 @@ import { siteOf, coinFromUrl, B58 } from './sites.js';
 const ports = new Set();                 // open side panels (a long-lived port keeps the worker alive)
 let timer = null, busy = false, cfg = loadCfg({}), cfgLoaded = false, S = { status: 'nocoin' }, T = null, J = null, model, persistAt = 0, lastBadge;
 const activeTabId = { id: null };        // the tab the panel is following, for the page price tap
-let lastTickAt = 0;                      // when the last 1 s loop ran, to bound the extra passes a page tick may ask for
+let lastTickAt = 0, lastLiteAt = 0;      // when the last 1 s loop and the last lite re-price ran
 const holdCache = {}, peakCache = {};    // hold records and peaks kept in memory; storage.onChanged keeps them current
 
 async function ensureCfg() { if (!cfgLoaded) { cfg = loadCfg((await chrome.storage.local.get('cfg')).cfg); cfgLoaded = true; } return cfg; }
@@ -32,7 +32,7 @@ function badge(sig) {
 }
 
 // ---------- per-coin data held in memory ----------
-const newTape = mint => ({ mint, pair: null, base: mint, ticks: [], pageTicks: [], trades: [], candles: [], liqs: [], rug: null, holders: null, model: null, learned: false,
+const newTape = mint => ({ mint, pair: null, base: mint, ticks: [], pageTicks: [], trades: [], candles: [], liqs: [], rug: null, holders: null, model: null, learned: false, lastD: null,
   tradesAt: 0, okAt: 0, priceChangedAt: 0, lastPrice: 0, lastLiq: 0, gap: 0, sig: null, mem: { buy: {}, hold: {} }, watchSell: null, due: {}, run: {} });
 const tapeFor = mint => (T && T.mint === mint ? T : (T = newTape(mint)));
 function maybe(tape, name, every, fn) {   // run a slow task on its own clock, never two at once, never blocking the 1 s price loop
@@ -248,41 +248,61 @@ function notifyExit(d, reasons, onScreen = true) {
   } catch (e) {}
 }
 
-// ---------- one pass of the 1 s loop ----------
-async function refresh() {
+// ---------- one pass of the 1 s loop (lite = re-run the engine on the freshest page price, no API call) ----------
+async function fetchTick(tape, mint) {   // one DexScreener poll, parsed; null after setting a failure state
+  let raw = null;
+  try {
+    if (!tape.pair || Date.now() >= (tape.due.discover || 0)) {   // re-check the deepest pool every 20 s so a migration (e.g. to PumpSwap) is followed
+      tape.due.discover = Date.now() + 20000;
+      const { best } = await F.discover(mint).catch(e => { if (!tape.pair) throw e; return {}; });
+      if (best) {
+        if (!tape.pair || (best.pairAddress !== tape.pair && (best.liquidity?.usd || 0) > 1.5 * tape.lastLiq)) {
+          if (tape.pair) Object.assign(tape, { trades: [], candles: [], liqs: [], model: null, tradesAt: 0, learned: false }, { due: { discover: tape.due.discover } });
+          tape.pair = best.pairAddress; tape.base = best.baseToken?.address || mint; raw = best;
+        } else if (best.pairAddress === tape.pair) raw = best;
+      }
+    }
+    raw ??= tape.pair ? await F.dexPair(tape.pair) : null;
+  } catch (e) {
+    if (S.mint === mint) setState({ status: e.status === 429 ? 'ratelimited' : 'stale', health: F.health() });
+    return null;
+  }
+  if (S.mint !== mint) return null;   // user switched coins mid-request
+  if (!raw && tape.pair && S.data) { setState({ status: 'stale', health: F.health() }); return null; }   // a blank reply for a coin we already follow: keep the last data
+  if (!raw) { setState({ status: 'nodata', signal: null, data: null, reasons: [], health: F.health() }); return null; }
+  const d = F.parse(raw), now = Date.now();
+  d.ageMin = d.created ? (now - d.created) / 60000 : null; d.buyRatio = d.buys + d.sells ? d.buys / (d.buys + d.sells) : 0;
+  return d;
+}
+async function refresh(lite = false) {
   if (busy) return;
   busy = true;
   try {
-    const mint = S.mint, tape = tapeFor(mint); let raw = null;
-    try {
-      if (!tape.pair || Date.now() >= (tape.due.discover || 0)) {   // re-check the deepest pool every 20 s so a migration (e.g. to PumpSwap) is followed
-        tape.due.discover = Date.now() + 20000;
-        const { best } = await F.discover(mint).catch(e => { if (!tape.pair) throw e; return {}; });
-        if (best) {
-          if (!tape.pair || (best.pairAddress !== tape.pair && (best.liquidity?.usd || 0) > 1.5 * tape.lastLiq)) {
-            if (tape.pair) Object.assign(tape, { trades: [], candles: [], liqs: [], model: null, tradesAt: 0, learned: false }, { due: { discover: tape.due.discover } });
-            tape.pair = best.pairAddress; tape.base = best.baseToken?.address || mint; raw = best;
-          } else if (best.pairAddress === tape.pair) raw = best;
-        }
-      }
-      raw ??= tape.pair ? await F.dexPair(tape.pair) : null;
-    } catch (e) {
-      if (S.mint === mint) setState({ status: e.status === 429 ? 'ratelimited' : 'stale', health: F.health() });
-      return;
+    const mint = S.mint, tape = tapeFor(mint);
+    let d = null, now = 0;
+    if (lite && tape.lastD) {
+      // The page's own price moved: re-price without touching the APIs. The substituted price and market cap
+      // must sit inside the same sanity window the engine applies to page ticks, so the panel never shows a
+      // price the engine itself would have rejected.
+      const fresh = tape.pageTicks.length ? tape.pageTicks[tape.pageTicks.length - 1][1] : 0, base0 = tape.lastD;
+      if (fresh > 0 && base0.price > 0 && fresh / base0.price <= 1.4 && fresh / base0.price >= 0.7)
+        d = { ...base0, price: fresh, mc: base0.mc ? base0.mc * fresh / base0.price : base0.mc };
+      else d = base0;
+      now = Date.now();
+      if (d.price !== tape.lastPrice) { tape.lastPrice = d.price; tape.priceChangedAt = now; }   // keep the quiet-price warning honest
+    } else {
+      d = await fetchTick(tape, mint);
+      if (!d) return;
+      now = Date.now();
+      tape.lastD = d;
+      tape.okAt = now;
+      if (d.price !== tape.lastPrice) { tape.lastPrice = d.price; tape.priceChangedAt = now; }
+      const lt = tape.ticks[tape.ticks.length - 1];
+      if (!lt || lt[1] !== d.price || now - lt[0] >= 4000) { tape.ticks.push([now, d.price]); if (tape.ticks.length > 900) tape.ticks.splice(0, tape.ticks.length - 900); }
+      const ll = tape.liqs[tape.liqs.length - 1];
+      if (!ll || now - ll[0] >= 5000) { tape.liqs.push([now, d.liq]); if (tape.liqs.length > 180) tape.liqs.shift(); }
+      tape.lastLiq = d.liq;
     }
-    if (S.mint !== mint) return;   // user switched coins mid-request
-    if (!raw && tape.pair && S.data) return setState({ status: 'stale', health: F.health() });   // a blank reply for a coin we already follow: keep the last data
-    if (!raw) return setState({ status: 'nodata', signal: null, data: null, reasons: [], health: F.health() });
-
-    const d = F.parse(raw), now = Date.now();
-    d.ageMin = d.created ? (now - d.created) / 60000 : null; d.buyRatio = d.buys + d.sells ? d.buys / (d.buys + d.sells) : 0;
-    tape.okAt = now;
-    if (d.price !== tape.lastPrice) { tape.lastPrice = d.price; tape.priceChangedAt = now; }
-    const lt = tape.ticks[tape.ticks.length - 1];
-    if (!lt || lt[1] !== d.price || now - lt[0] >= 4000) { tape.ticks.push([now, d.price]); if (tape.ticks.length > 900) tape.ticks.splice(0, tape.ticks.length - 900); }
-    const ll = tape.liqs[tape.liqs.length - 1];
-    if (!ll || now - ll[0] >= 5000) { tape.liqs.push([now, d.liq]); if (tape.liqs.length > 180) tape.liqs.shift(); }
-    tape.lastLiq = d.liq;
     maybe(tape, 'trades', cfg.flowEvery * 1000, () => pullTrades(tape));
     maybe(tape, 'candles', 30000, () => pullCandles(tape));
     if (cfg.risk !== 'off') maybe(tape, 'rug', 120000, () => pullRug(tape));
@@ -406,7 +426,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       if (tape) {
         const pt = tape.pageTicks ??= [], t = Math.min(+m.t || Date.now(), Date.now());
         if (!pt.length || t > pt[pt.length - 1][0]) { pt.push([t, +m.price]); if (pt.length > 90) pt.splice(0, pt.length - 90); }
-        if (ports.size && !busy && Date.now() - lastTickAt > 500) refresh().catch(() => {});   // a fresh pass at most ~2 a second
+        if (ports.size && !busy && Date.now() - lastLiteAt > 250) { lastLiteAt = Date.now(); refresh(true).catch(() => {}); }   // a lite re-price up to ~4 a second, no API calls
       }
     }
   }

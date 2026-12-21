@@ -298,6 +298,17 @@ await test('a page tick for another coin is not stored', async () => {
   await sleep(300);
   assert.ok(last().pageAge >= 1, 'the foreign tick reset pageAge, so it was stored');
 });
+await test('a page tick re-prices the panel without extra API calls', async () => {
+  const s0 = last(); assert.ok(s0.data.price > 0, 'setup: no price');
+  const before = calls.dexPair, pagePrice = s0.data.price * 1.1;   // inside the sanity window, so the engine accepts it
+  listeners.message({ type: 'PAGE_TICK', mint: MINT, price: pagePrice, t: Date.now() }, { tab: { id: 7 } }, () => {});
+  await sleep(700);
+  listeners.message({ type: 'PAGE_TICK', mint: MINT, price: pagePrice, t: Date.now() }, { tab: { id: 7 } }, () => {});
+  await sleep(800);
+  const hit = sent.filter(m => m.type === 'SIGNAL_UPDATE').some(m => m.state.data && Math.abs(m.state.data.price / pagePrice - 1) < 0.02);
+  assert.ok(hit, 'no state ever showed the page price: the lite pass did not run');
+  assert.ok(calls.dexPair - before <= 3, 'lite passes must not fetch: ' + (calls.dexPair - before) + ' dex calls in the window');
+});
 
 // ---------- paper autopilot ----------
 await test('paper autopilot: a paper holding that SELLs is booked and the hold freed', async () => {

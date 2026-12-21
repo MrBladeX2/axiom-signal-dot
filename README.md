@@ -1,4 +1,4 @@
-# MintPulse v3.5.1
+# MintPulse v3.5.2
 
 A persistent side-panel dot for the coin you are viewing on **Axiom, GMGN, Terminal (Padre), Photon, BullX or DexScreener**: green BUY, red bearish SELL, amber WAIT / early WATCH, and position-aware HOLD / SELL / BUY MORE.
 It reads public market data only. No API key needed, no login, no wallet connection (an optional public address is read for balances only), no trades, and it never reads or touches any paper-trading extension (Simora included).
@@ -12,6 +12,14 @@ It reads public market data only. No API key needed, no login, no wallet connect
 2. `chrome://extensions` > **Developer mode** > **Load unpacked** (or the reload arrow if upgrading). Chrome 116 or newer.
 3. Open a coin on Axiom, click the toolbar icon. Your old settings carry over; new ones start at sensible defaults.
 4. **To move it to a PC:** open the panel and tap **Make a zip**. The page it opens reads these files and downloads `mintpulse.zip`; send that file to your PC, unzip it, and load the folder with **Load unpacked**. If your browser cannot save the zip there, the same page offers a single HTML file to open on the PC instead.
+
+## New in 3.5.2: less lag between the page and the dot
+
+Three changes aimed at the gap between what the site's chart shows and what the dot shows:
+
+- **A page tick now re-prices the panel without any API call.** When the open tab's price moves, the worker re-runs the engine on the freshest price immediately — up to about four times a second, at zero rate cost, instead of waiting for the next one-second poll. The substituted price and market cap stay inside the same sanity window the engine applies to page ticks, so the panel never shows a price the engine would reject. The DexScreener poll (1 s) continues unchanged as the anchor for everything the page does not show.
+- **A hanging API call can no longer freeze the loop for 8 seconds.** Request timeouts drop from 8 s to 5 s, so the worst-case stall between updates shrinks accordingly.
+- **The panel tells you when the tap is not reading.** If the trade feed is live but the page tap is not reading the site's price element, the flow card says so and asks for the page URL. That is the honest lag state: everything then rides the APIs, which run seconds behind the chart you are looking at. If you see that line, send the URL — it is usually a one-line fix in the price reader.
 
 ## New in 3.5.1: the pair watcher checks every 30 seconds
 
