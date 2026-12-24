@@ -136,6 +136,27 @@ export function riskPts(rug, mode) {
   return { pts, items, flags: [...new Set(flags)].slice(0, 5), level: rug.level, rugged: false };
 }
 
+// ---------- the live price series ----------
+// The series both evaluate() and the chart-twins window run on: real trades when there are enough of them (with
+// their USD volume), else the 1 s DexScreener polls. The open tab's own price display (tape.pageTicks) is the
+// fastest source we have; its fresh seconds are appended after the API series, so momentum, trend and the chart
+// react at the page's speed instead of the poll speed. DexScreener stays the anchor for liquidity, market cap
+// and counts, and a page read far from the API price is treated as a wrong element, not a signal.
+export function liveSeries(tape, now, apiPrice) {
+  const trades = tape.trades || [];
+  let n90 = 0; for (let i = trades.length - 1; i >= 0 && trades[i].t >= now - 90000; i--) n90++;
+  const t15 = now - 15 * 60000, Et = trades.filter(x => x.p > 0 && x.t >= t15).map(x => [x.t, x.p, x.usd]);
+  const useTr = n90 >= 6 && Et.length >= 6;
+  const tickBase = useTr ? Et : (tape.ticks || []).filter(k => k[0] >= t15).map(k => [k[0], k[1], 0]);
+  const pgEv = (tape.pageTicks || []).filter(k => k[1] > 0 && k[0] >= t15 && k[0] >= now - 5000).map(k => [k[0], k[1], 0]);
+  const lastBase = tickBase.length ? tickBase[tickBase.length - 1][0] : 0;
+  let E = pgEv.some(p => p[0] > lastBase) ? tickBase.concat(pgEv.filter(p => p[0] > lastBase)) : tickBase;
+  let px = E.length ? E[E.length - 1][1] : apiPrice;
+  if (pgEv.length && apiPrice > 0 && (px / apiPrice > 1.4 || px / apiPrice < 0.7)) { E = tickBase; px = E.length ? E[E.length - 1][1] : apiPrice; }
+  const pageLive = E.length > 0 && pgEv.some(p => p[0] === E[E.length - 1][0]);
+  return { E, px, pageLive, useTr, tickBase };
+}
+
 // ---------- the signal ----------
 // Six factor groups add points (each group is capped), total is -100..+100:
 //   flow  (real trades): who is buying vs selling, in dollars, over 15s / 60s, buyer breadth, whale trades
@@ -163,21 +184,8 @@ export function evaluate(tape, d, cfg, now = Date.now()) {
   const R = riskPts(tape.rug, cfg.risk);
   if (R.rugged && cfg.risk !== 'off') { why.unshift({ g: 'risk', pts: -99, txt: R.items[0][1] }); return out({ signal: 'SELL', score: -99, hard: true, risk: R }); }
 
-  // price series: real trades when there are enough of them, else the 1 s DexScreener polls
-  let n90 = 0; for (let i = trades.length - 1; i >= 0 && trades[i].t >= now - 90000; i--) n90++;
-  const t15 = now - 15 * 60000, Et = trades.filter(x => x.p > 0 && x.t >= t15).map(x => [x.t, x.p, x.usd]);
-  const useTr = n90 >= 6 && Et.length >= 6;
-  const tickBase = useTr ? Et : (tape.ticks || []).filter(k => k[0] >= t15).map(k => [k[0], k[1], 0]);
-  // The open tab's own price display (tape.pageTicks) is the fastest source we have. Its fresh seconds are
-  // appended after the API series, so momentum, trend and the chart react at the page's speed instead of the
-  // poll speed. DexScreener stays the anchor for liquidity, market cap and counts, and a page read far from
-  // the API price is treated as a wrong element, not a signal.
-  const pgEv = (tape.pageTicks || []).filter(k => k[1] > 0 && k[0] >= t15 && k[0] >= now - 5000).map(k => [k[0], k[1], 0]);
-  const lastBase = tickBase.length ? tickBase[tickBase.length - 1][0] : 0;
-  let E = pgEv.some(p => p[0] > lastBase) ? tickBase.concat(pgEv.filter(p => p[0] > lastBase)) : tickBase;
-  let px = E.length ? E[E.length - 1][1] : d.price;
-  if (pgEv.length && d.price > 0 && (px / d.price > 1.4 || px / d.price < 0.7)) { E = tickBase; px = E.length ? E[E.length - 1][1] : d.price; }
-  const pageLive = E.length > 0 && pgEv.some(p => p[0] === E[E.length - 1][0]);
+  // price series: real trades when there are enough of them, else the 1 s DexScreener polls (shared with the twins scan)
+  const { E, px, pageLive, useTr, tickBase } = liveSeries(tape, now, d.price);
   const norm = d.price / px;   // chart is drawn in DexScreener price units
   const B5 = bars(E, 5, now, 120), c5 = B5.map(b => b[4]), micro = B5.length >= 12;
   const eF = micro ? ema(c5, 6) : null, eS = micro ? ema(c5, 18) : null;

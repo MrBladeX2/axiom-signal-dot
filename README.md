@@ -1,4 +1,4 @@
-# MintPulse v3.6.1
+# MintPulse v3.6.2
 
 A persistent side-panel dot for the coin you are viewing on **Axiom, GMGN, Terminal (Padre), Photon, BullX or DexScreener**: green BUY, red bearish SELL, amber WAIT / early WATCH, and position-aware HOLD / SELL / BUY MORE.
 It reads public market data only. No API key needed, no login, no wallet connection (an optional public address is read for balances only), no trades, and it never reads or touches any paper-trading extension (Simora included).
@@ -13,9 +13,18 @@ It reads public market data only. No API key needed, no login, no wallet connect
 3. Open a coin on Axiom, click the toolbar icon. Your old settings carry over; new ones start at sensible defaults.
 4. **To move it to a PC:** open the panel and tap **Make a zip**. The page it opens reads these files and downloads `mintpulse.zip`; send that file to your PC, unzip it, and load the folder with **Load unpacked**. If your browser cannot save the zip there, the same page offers a single HTML file to open on the PC instead.
 
+## New in 3.6.2: the chart twins' live window is the 1-minute trend's window
+
+3.6.1 rebuilt the twins' live window by hand and it had drifted from the window the 1-minute trend uses:
+
+- **Trade USD volume was dropped.** The forming minute took trade prices without their USD volume, so its volume read zero every second. Two of the 14 features (the 3-against-15-minute volume speed-up, and 5-minute volume) were therefore always low, pulling the nearest-neighbour match toward historically quiet moments. Trade volume is now kept.
+- **The page-read guards were missing.** The trend takes page ticks only from the last 5 s and throws out any read more than 40% from the API price; the twins window took every page tick from the last 130 s unchecked. Both now call one function, `liveSeries()` in engine.js, so the two windows cannot drift apart again.
+
+No change to the score, the thresholds or the twins' read-only card.
+
 ## New in 3.6.1: the chart twins scan runs every second, on the live window
 
-The twins scan sat on the candle clock (once a minute) and read only *closed* candles, so its numbers could not change between minute boundaries. It now runs every second, and its window is live: closed minute candles plus the forming minute built from the freshest prices (trades, the open tab's price, the API ticks), the same window the 1-minute trend uses. To be clear about every clock in the bot: the **price and signal loop is and was 1 second** (Settings > Price refresh), the trade feed polls every 3 seconds, and the candles are fetched once a minute because a minute bar only changes once a minute — only the twins read that fetch.
+The twins scan sat on the candle clock (once a minute) and read only *closed* candles, so its numbers could not change between minute boundaries. It now runs every second, and its window is live: closed minute candles plus the forming minute built from the freshest prices (trades, the open tab's price, the API ticks), the same window the 1-minute trend uses. To be clear about every clock in the bot: the **price and signal loop is and was 1 second** (Settings > Price refresh), the trade feed polls every 3 seconds, and the candles are fetched once a minute because a minute bar only changes once a minute — the per-second readers of them (the 1-minute trend, the twins) add the forming minute from the fresher prices themselves.
 
 ## New in 3.6: chart twins — this chart against every candle you have watched
 
@@ -266,7 +275,7 @@ candle, exactly as in the learner above, and `python test/parity.py` checks that
 On price and volume alone most runs will switch **nothing** on. That is the correct result, not a bug: the extension then ignores the model. It cannot see rugs, bundled wallets or social hype. Retrain now and then, because meme coin behaviour drifts. It needs 16 minutes of chart on a coin.
 
 ## Tests
-- `node test/engine.test.mjs`: signal engine on synthetic markets (BUY on a clean trend, bearish SELL and early WATCH setups, quiet on noise, every exit rule, confirmation, absorption, BUY MORE, buy hysteresis, dip entries, the market cap vs FDV fallback, the 1-second live series, the page price tap: fresh ticks drive momentum and mark the source, stale and divergent ticks are ignored, the paper autopilot's open rules, close maths and stats, and the chart twins scan: neighbour maths, lean thresholds, pump counts and guards).
+- `node test/engine.test.mjs`: signal engine on synthetic markets (BUY on a clean trend, bearish SELL and early WATCH setups, quiet on noise, every exit rule, confirmation, absorption, BUY MORE, buy hysteresis, dip entries, the market cap vs FDV fallback, the 1-second live series, the shared live series (trade USD volume kept, stale and divergent page reads rejected), the page price tap: fresh ticks drive momentum and mark the source, stale and divergent ticks are ignored, the paper autopilot's open rules, close maths and stats, and the chart twins scan: neighbour maths, lean thresholds, pump counts and guards).
 - `node test/learn.test.mjs`: the learner on synthetic prices (stop-first labels, features that do not change when later candles are removed, labelling in two passes equals one pass, one pump event per run, noise failing the gate, a planted pattern passing it, mistakes, the rolling store, the per-side model choice).
 - `node test/sites.test.mjs`: which pages count as a coin on each site, and that wallet pages, other chains and look-alike domains do not.
 - `node test/background.sim.mjs`: the real service worker against a fake Chrome and fake APIs (detection on GMGN, Terminal and Axiom pages, polling clocks, holding, SELL confirmation, outages, coin switching, a background refit that does not block the 1-second loop, page price ticks: a tick from the open tab lands on the tape and the state, a tick for another coin does not, the lite re-price, the page-only state for unindexed pairs, the chart twins scan reaching the panel, and the paper autopilot: a paper holding that SELLs is booked and freed, a manual holding is never booked or freed).

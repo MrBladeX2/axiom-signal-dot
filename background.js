@@ -2,7 +2,7 @@
 // Polls DexScreener every second for price, plus GeckoTerminal trades (every few seconds), 1m candles and RugCheck on slower
 // clocks, runs the engine, and sends the result to the side panel. No trading, no wallet, no Simora access.
 // The pooled learner learns while the panel is open. While a coin is held, an alarm checks it in the background for SELL.
-import { loadCfg, evaluate, holdEval, settleBuy, mergeTrades, modelPredict, modelFeats, dense, bars, jAdd, jDue, jResolve, jStats, trackAfter, paperShouldOpen, paperRecordOpen, paperClose, chartTwins } from './engine.js';
+import { loadCfg, evaluate, holdEval, settleBuy, mergeTrades, modelPredict, modelFeats, dense, bars, liveSeries, jAdd, jDue, jResolve, jStats, trackAfter, paperShouldOpen, paperRecordOpen, paperClose, chartTwins } from './engine.js';
 import { LEARN, labelCoin, closed, snapshot, addRows, fitGate, pickModel, pumpExplain, mistakeCard, coinQuality, saveLearned } from './learn.js';
 import * as F from './feeds.js';
 import { siteOf, coinFromUrl, B58 } from './sites.js';
@@ -62,16 +62,13 @@ async function pullCandles(tape) {
 }
 // Chart twins need the learner's samples in memory; the result lands on the tape and reaches the panel with the next state.
 // The window is live: closed minute candles plus the forming minute built from the freshest prices, so the scan
-// changes every second, not once a minute.
+// changes every second, not once a minute. It is the same liveSeries() and forming minute evaluate() builds for the
+// 1-minute trend: trade USD volume kept, fresh page reads only, a page read far from the API price ignored.
 function liveRows(tape, now) {
   const cur = Math.floor(now / 60000) * 60, gt = (tape.candles || []).filter(c => c[0] < cur);
   if (gt.length < 16) return null;
-  const events = [];
-  for (const t of tape.trades || []) if (t.t >= now - 130000 && t.p > 0) events.push([t.t, t.p]);
-  for (const k of tape.pageTicks || []) if (k[0] >= now - 130000) events.push([k[0], k[1]]);
-  for (const k of tape.ticks || []) if (k[0] >= now - 130000) events.push([k[0], k[1]]);
-  events.sort((a, b) => a[0] - b[0]);
-  return dense(gt).concat(bars(events, 60, now, 2).filter(b => b[0] >= cur));
+  const { E } = liveSeries(tape, now, tape.lastD?.price || 0);
+  return dense(gt).concat(bars(E, 60, now, 2).filter(b => b[0] >= cur));
 }
 async function scanTwins(tape, now) {
   await loadLearn();

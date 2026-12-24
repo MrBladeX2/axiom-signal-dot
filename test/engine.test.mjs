@@ -3,7 +3,7 @@
 // (BUY on a clean trend, bearish SELL and early WATCH setups, quiet on noise, exits when it should).
 // They say nothing about real-world profitability: use the in-panel journal for that.
 import assert from 'node:assert/strict';
-import { loadCfg, evaluate, holdEval, settleBuy, trackAfter, flow, bars, mergeTrades, riskPts, jAdd, jDue, jResolve, jStats, modelPredict, ema, rsi, atr, dense, priceAt, paperShouldOpen, paperRecordOpen, paperClose, paperStats, chartTwins } from '../engine.js';
+import { loadCfg, evaluate, holdEval, settleBuy, trackAfter, flow, bars, mergeTrades, riskPts, jAdd, jDue, jResolve, jStats, modelPredict, ema, rsi, atr, dense, priceAt, paperShouldOpen, paperRecordOpen, paperClose, paperStats, chartTwins, liveSeries } from '../engine.js';
 import { parseTrades, parse, parseRug } from '../feeds.js';
 
 let fails = 0;
@@ -225,6 +225,25 @@ test('a page read far from the API price is rejected as a wrong element', () => 
   const res = evaluate(m.tape, m.d, cfg, NOW);
   assert.ok(!/page/.test(res.ind.src), 'src ' + res.ind.src);
   assert.ok(Math.abs(res.ind.mom15 ?? 0) < 40, 'mom15 ' + res.ind.mom15);
+});
+// The trend and the chart-twins window share one series: trades keep their USD volume and the same page-read guards apply.
+test('the live series keeps trade USD volume and applies the page-read guards', () => {
+  const tape = { trades: [], ticks: [], pageTicks: [] };
+  for (let i = 0; i < 8; i++) tape.trades.push({ id: 'x' + i, t: NOW - 8000 + i * 1000, p: 1, usd: 250, s: 'b', w: 'w' + i });
+  tape.pageTicks.push([NOW - 500, 1.2]);
+  const s = liveSeries(tape, NOW, 1);
+  assert.equal(s.useTr, true);
+  assert.ok(s.E.length === 9 && s.E.every((x, i) => i === 8 || x[2] === 250), 'trade USD volume missing: ' + JSON.stringify(s.E));
+  assert.equal(s.px, 1.2); assert.equal(s.pageLive, true);
+  tape.pageTicks.push([NOW - 100, 5]);   // far from the API price: a wrong element
+  const bad = liveSeries(tape, NOW, 1);
+  assert.ok(bad.E.every(x => x[1] === 1), 'divergent page read kept'); assert.equal(bad.pageLive, false);
+  tape.pageTicks = [[NOW - 9000, 1.2]];   // stale: older than 5 s is not used
+  const stale = liveSeries(tape, NOW, 1);
+  assert.equal(stale.pageLive, false); assert.equal(stale.px, 1);
+  const quiet = { trades: [], ticks: [[NOW - 2000, 2.5], [NOW - 1000, 2.6]], pageTicks: [] };
+  const q = liveSeries(quiet, NOW, 2.55);
+  assert.equal(q.useTr, false); assert.equal(q.px, 2.6); assert.equal(q.E[q.E.length - 1][2], 0);
 });
 
 // ---------- chart twins: nearest moments in the pooled candles ----------
