@@ -1,4 +1,4 @@
-# MintPulse v3.6.2
+# MintPulse v3.6.3
 
 A persistent side-panel dot for the coin you are viewing on **Axiom, GMGN, Terminal (Padre), Photon, BullX or DexScreener**: green BUY, red bearish SELL, amber WAIT / early WATCH, and position-aware HOLD / SELL / BUY MORE.
 It reads public market data only. No API key needed, no login, no wallet connection (an optional public address is read for balances only), no trades, and it never reads or touches any paper-trading extension (Simora included).
@@ -12,6 +12,21 @@ It reads public market data only. No API key needed, no login, no wallet connect
 2. `chrome://extensions` > **Developer mode** > **Load unpacked** (or the reload arrow if upgrading). Chrome 116 or newer.
 3. Open a coin on Axiom, click the toolbar icon. Your old settings carry over; new ones start at sensible defaults.
 4. **To move it to a PC:** open the panel and tap **Make a zip**. The page it opens reads these files and downloads `mintpulse.zip`; send that file to your PC, unzip it, and load the folder with **Load unpacked**. If your browser cannot save the zip there, the same page offers a single HTML file to open on the PC instead.
+
+## New in 3.6.3: less lag between the page and the panel, and a false rug alert fixed
+
+**Fixes**
+
+- **A brief DexScreener glitch no longer fires a false rug SELL on a live coin.** When a poll failed on a coin that already had market data, the worker fell into the page-only path with liquidity read as zero — against the coin's own liquidity history ($1,000+ a moment before) the engine judged that "Liquidity down 100% — possible rug" and showed a hard SELL (−99) for as long as the glitch lasted, hiding the holding card at the same time. Page-only mode now runs only for a coin that has never been indexed; a coin with data keeps its last state and shows stale / rate-limited instead.
+- **No more "No market data" flash while a new pair waits to be indexed.** A clean "not indexed yet" reply set "No market data" first and the page-only state right after, once a second; now it goes straight to the page-only state (or to "No market data" when the page tap is not reading either).
+- **A page tick on an unindexed pair no longer falls through to the DexScreener poll.** A lite pass assumed a data base existed; without one it ran the full poll (a discover with three DexScreener requests) up to four times a second. It now runs the page-only pass instead, with no DexScreener request of its own.
+
+**Lag**
+
+- **The panel no longer snaps back to the older API price every second.** After each DexScreener poll the display and the engine now keep the open tab's fresher price (when it is recent and inside the same ±40% sanity window), the same way a lite pass already did.
+- **Page ticks keep updating the panel while an API poll is in flight.** Before, a page tick that arrived during a slow DexScreener call waited for the whole call (up to the 5 s timeout); a lite re-price may now run alongside it.
+- **The newest page tick is never dropped.** The 250 ms throttle in the worker (and the one in the page script) used to drop a change that landed inside the window; now a trailing call applies / sends the newest value when the window ends.
+- **The page script reacts at once when locked.** A locked price element is read on the mutation itself instead of after a 150 ms debounce.
 
 ## New in 3.6.2: the chart twins' live window is the 1-minute trend's window
 
@@ -275,10 +290,10 @@ candle, exactly as in the learner above, and `python test/parity.py` checks that
 On price and volume alone most runs will switch **nothing** on. That is the correct result, not a bug: the extension then ignores the model. It cannot see rugs, bundled wallets or social hype. Retrain now and then, because meme coin behaviour drifts. It needs 16 minutes of chart on a coin.
 
 ## Tests
-- `node test/engine.test.mjs`: signal engine on synthetic markets (BUY on a clean trend, bearish SELL and early WATCH setups, quiet on noise, every exit rule, confirmation, absorption, BUY MORE, buy hysteresis, dip entries, the market cap vs FDV fallback, the 1-second live series, the shared live series (trade USD volume kept, stale and divergent page reads rejected), the page price tap: fresh ticks drive momentum and mark the source, stale and divergent ticks are ignored, the paper autopilot's open rules, close maths and stats, and the chart twins scan: neighbour maths, lean thresholds, pump counts and guards).
+- `node test/engine.test.mjs`: signal engine on synthetic markets (BUY on a clean trend, bearish SELL and early WATCH setups, quiet on noise, every exit rule, confirmation, absorption, BUY MORE, buy hysteresis, dip entries, the market cap vs FDV fallback, the 1-second live series, the shared live series (trade USD volume kept, stale and divergent page reads rejected), the page price tap: fresh ticks drive momentum and mark the source, stale and divergent ticks are ignored, the paper autopilot's open rules, close maths and stats (and that one exit is never booked twice), and the chart twins scan: neighbour maths, lean thresholds, pump counts and guards).
 - `node test/learn.test.mjs`: the learner on synthetic prices (stop-first labels, features that do not change when later candles are removed, labelling in two passes equals one pass, one pump event per run, noise failing the gate, a planted pattern passing it, mistakes, the rolling store, the per-side model choice).
 - `node test/sites.test.mjs`: which pages count as a coin on each site, and that wallet pages, other chains and look-alike domains do not.
-- `node test/background.sim.mjs`: the real service worker against a fake Chrome and fake APIs (detection on GMGN, Terminal and Axiom pages, polling clocks, holding, SELL confirmation, outages, coin switching, a background refit that does not block the 1-second loop, page price ticks: a tick from the open tab lands on the tape and the state, a tick for another coin does not, the lite re-price, the page-only state for unindexed pairs, the chart twins scan reaching the panel, and the paper autopilot: a paper holding that SELLs is booked and freed, a manual holding is never booked or freed).
+- `node test/background.sim.mjs`: the real service worker against a fake Chrome and fake APIs (detection on GMGN, Terminal and Axiom pages, polling clocks, holding, SELL confirmation, outages, coin switching, a background refit that does not block the 1-second loop, page price ticks: a tick from the open tab lands on the tape and the state, a tick for another coin does not, the lite re-price, a DexScreener blip on an indexed coin staying stale instead of a false page-only rug alert, the page-only state for unindexed pairs without API calls from page ticks, the newest page tick landing through the 250 ms throttle, the chart twins scan reaching the panel, and the paper autopilot: a paper holding that SELLs is booked and freed, a manual holding is never booked or freed).
 - `python test/parity.py`: the Python and JavaScript chart features match, the Python and JavaScript labels match (stop, target, up / down / pump, return), and the trainer rejects pure noise while still detecting a planted pattern. Both gates use the same rule as the in-panel learner: a model's AUC must clear chance and the best single feature by two standard errors.
 
 These use synthetic data. They show the wiring and rules work; they do not show profit.

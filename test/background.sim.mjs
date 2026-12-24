@@ -313,6 +313,20 @@ await test('a page tick re-prices the panel without extra API calls', async () =
   assert.ok(hit, 'no state ever showed the page price: the lite pass did not run');
   assert.ok(calls.dexPair - before <= 3, 'lite passes must not fetch: ' + (calls.dexPair - before) + ' dex calls in the window');
 });
+await test('a DexScreener blip on an indexed coin stays stale instead of a false page-only rug alert', async () => {
+  const realFetch = globalThis.fetch; let down = true;
+  globalThis.fetch = async (u, o) => { if (down && String(u).includes('api.dexscreener.com')) throw Object.assign(new Error('dex 503'), { status: 503 }); return realFetch(u, o); };
+  listeners.message({ type: 'REFRESH_NOW' }, {}, () => {});   // an immediate full pass hits the outage while the page tick is fresh
+  await sleep(900);
+  const s = last();
+  assert.equal(s.status, 'stale', 'status ' + s.status + ', pageOnly ' + s.pageOnly);
+  assert.ok(!s.pageOnly, 'an indexed coin fell into page-only mode');
+  assert.ok(!(s.signal === 'SELL' && s.score === -99), 'false hard SELL (liquidity read as zero): ' + JSON.stringify(s.reasons && s.reasons[0]));
+  assert.ok(s.data && s.data.liq > 0, 'the last market data must stay: ' + JSON.stringify(s.data && s.data.liq));
+  down = false; globalThis.fetch = realFetch;
+  await sleep(1400);
+  assert.equal(last().status, 'ok', 'the next poll did not recover: ' + last().status);
+});
 await test('before the indexers catch up, the terminal price runs a pageOnly state that still cannot BUY or SELL', async () => {
   const OTHER = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU';   // a mint the fake DexScreener has no pool for
   urlNow = `https://gmgn.ai/sol/token/${OTHER}`; listeners.message({ type: 'PAGE', url: urlNow, dom: null }, { tab: { active: true } }, () => {}); await sleep(1500);
@@ -324,9 +338,29 @@ await test('before the indexers catch up, the terminal price runs a pageOnly sta
   assert.ok(Math.abs(s.data.price - 7e-4) < 1e-9, 'price ' + s.data.price);
   assert.ok(['WAIT', 'WATCH'].includes(s.signal), 'signal ' + s.signal);
   assert.equal(s.plan, null, 'no plan without a market cap');
+  // a lite re-price while the pair is unindexed must not call the APIs: before, every page tick ran a full discover
+  store.local.cfg = { ...store.local.cfg, interval: 60 }; listeners.changed({ cfg: { newValue: store.local.cfg } }, 'local'); await sleep(500);
+  const d0 = calls.discover, d1 = calls.dexPair;
+  listeners.message({ type: 'PAGE_TICK', mint: OTHER, price: 7.05e-4, t: Date.now() }, { tab: { id: 7 } }, () => {});
+  await sleep(600);
+  assert.equal(calls.discover, d0, 'a page tick before the first index made ' + (calls.discover - d0) + ' discover calls');
+  assert.equal(calls.dexPair, d1, 'a page tick before the first index made dexPair calls');
+  assert.equal(last().pageOnly, true); assert.ok(Math.abs(last().data.price - 7.05e-4) < 1e-9, 'price ' + last().data.price);
+  store.local.cfg = { ...store.local.cfg, interval: 1 }; listeners.changed({ cfg: { newValue: store.local.cfg } }, 'local'); await sleep(300);
   urlNow = `https://gmgn.ai/sol/token/${MINT}`; listeners.message({ type: 'PAGE', url: urlNow, dom: null }, { tab: { active: true } }, () => {}); await sleep(1600);
   assert.equal(last().pageOnly, false, 'the flag must clear once the APIs index the coin');
   assert.equal(last().status, 'ok');
+});
+await test('the newest page tick is not dropped by the 250 ms throttle (a trailing lite pass lands it)', async () => {
+  store.local.cfg = { ...store.local.cfg, interval: 60 }; listeners.changed({ cfg: { newValue: store.local.cfg } }, 'local'); await sleep(700);
+  const base = last().data.price; assert.ok(base > 0, 'setup: no price');
+  listeners.message({ type: 'PAGE_TICK', mint: MINT, price: base * 0.8, t: Date.now() }, { tab: { id: 7 } }, () => {});
+  await sleep(80);
+  listeners.message({ type: 'PAGE_TICK', mint: MINT, price: base * 0.82, t: Date.now() }, { tab: { id: 7 } }, () => {});
+  await sleep(700);
+  const s = last();
+  assert.ok(Math.abs(s.data.price / (base * 0.82) - 1) < 0.01, 'the newest tick was dropped: ' + s.data.price + ' vs ' + base * 0.82);
+  store.local.cfg = { ...store.local.cfg, interval: 1 }; listeners.changed({ cfg: { newValue: store.local.cfg } }, 'local'); await sleep(400);
 });
 
 // ---------- paper autopilot ----------

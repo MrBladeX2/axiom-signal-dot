@@ -11,6 +11,7 @@ const ports = new Set();                 // open side panels (a long-lived port 
 let timer = null, busy = false, cfg = loadCfg({}), cfgLoaded = false, S = { status: 'nocoin' }, T = null, J = null, model, persistAt = 0, lastBadge;
 const activeTabId = { id: null };        // the tab the panel is following, for the page price tap
 let lastTickAt = 0, lastLiteAt = 0;      // when the last 1 s loop and the last lite re-price ran
+let fetching = false, liteBusy = false, liteAgain = false, liteTimer = null;   // a lite re-price may run while a full pass waits on the network
 const holdCache = {}, peakCache = {};    // hold records and peaks kept in memory; storage.onChanged keeps them current
 
 async function ensureCfg() { if (!cfgLoaded) { cfg = loadCfg((await chrome.storage.local.get('cfg')).cfg); cfgLoaded = true; } return cfg; }
@@ -145,11 +146,17 @@ async function refitLearn() {   // every 5 minutes, and only if 100 or more samp
 }
 
 // ---------- signal journal ----------
-async function jLoad() { if (!J) J = (await chrome.storage.local.get('journal')).journal || []; return J; }
+let jLoading = null;
+function jLoad() {   // one read of storage, shared by callers (a lite and a full pass can overlap)
+  return (jLoading ??= (async () => { if (!J) J = (await chrome.storage.local.get('journal')).journal || []; return J; })().catch(e => { jLoading = null; throw e; }));
+}
 
 // ---------- paper autopilot: the extension's own paper book (see engine.js for the rules) ----------
 let P = null;   // the book; the open trade lives in it as close:null and as a hold marked paper:true
-async function ensurePaper() { if (P === null) P = (await chrome.storage.local.get('paper_trades')).paper_trades || []; return P; }
+let paperLoading = null;
+function ensurePaper() {   // one read of storage, shared by callers (a lite and a full pass can overlap)
+  return (paperLoading ??= (async () => { if (P === null) P = (await chrome.storage.local.get('paper_trades')).paper_trades || []; return P; })().catch(e => { paperLoading = null; throw e; }));
+}
 const savePaper = () => chrome.storage.local.set({ paper_trades: P }).catch(() => {});
 const jSave = () => chrome.storage.local.set({ journal: J }).catch(() => {});
 async function logSignal(kind, tape, d, base) {
@@ -268,9 +275,12 @@ function notifyExit(d, reasons, onScreen = true) {
 // The open terminal's own price (page ticks in guess mode) drives the chart and momentum. There is no liquidity,
 // market cap or flow, so by the two-group rule this state can only show WAIT or WATCH, never BUY or SELL, and the
 // panel says so. RugCheck and holder info work from the mint alone, so they are pulled as usual.
+// Only for a coin that has never been indexed: a coin WITH market data that hits a feed glitch keeps its last state
+// (stale / ratelimited) instead, because a zero liquidity / zero market cap read on a live coin is a false rug alert
+// against the liquidity history it already has.
 function pageOnlyPass(tape, mint) {
   const now = Date.now(), last = tape.pageTicks.length ? tape.pageTicks[tape.pageTicks.length - 1] : null;
-  if (!last || now - last[0] > 5000 || S.mint !== mint) return;   // the tap is not reading either: keep the "no market data" state
+  if (!last || now - last[0] > 5000 || S.mint !== mint) return false;   // the tap is not reading either: keep the "no market data" state
   const d = { symbol: '?', dex: '', base: mint, pair: null, price: last[1], liq: 0, mc: 0, fdv: 0, mcFromFDV: false, vol5: 0, vol1h: 0, buys: 0, sells: 0, ch5: null, ch1h: null, created: 0, ageMin: null, buyRatio: 0 };
   if (d.price !== tape.lastPrice) { tape.lastPrice = d.price; tape.priceChangedAt = now; }
   tape.okAt = now;
@@ -287,9 +297,23 @@ function pageOnlyPass(tape, mint) {
     holders: tape.holders, hold: null, levels: null, chart: base.chart, model: null, ind: base.ind, flow: null,
     priceAge: (now - tape.priceChangedAt) / 1000, pageAge: (now - last[0]) / 1000, health: F.health(), journal: null, updated: now
   });
+  return true;
 }
 
-async function fetchTick(tape, mint) {   // one DexScreener poll, parsed; null after setting a failure state
+// The open tab's own price read, when it is recent (5 s) and inside the same ±40% sanity window the engine applies:
+// the panel and the engine then use that price with the market cap scaled to it, instead of the API price a poll
+// behind. Used by a lite pass and by the full pass after each API poll, so the display never snaps back to the older
+// API price each second.
+function pagePriced(base0, tape, now) {
+  const pt = tape.pageTicks.length ? tape.pageTicks[tape.pageTicks.length - 1] : null, fresh = pt ? pt[1] : 0;
+  if (pt && now - pt[0] <= 5000 && fresh > 0 && base0.price > 0 && fresh / base0.price <= 1.4 && fresh / base0.price >= 0.7)
+    return { ...base0, price: fresh, mc: base0.mc ? base0.mc * fresh / base0.price : base0.mc };
+  return base0;
+}
+
+// one DexScreener poll: the parsed data; null when no pool is indexed yet (the caller may run a page-only pass or
+// show "no data"); false when a failure state was set (the last data stays) or the user switched coins mid-request.
+async function fetchTick(tape, mint) {
   let raw = null;
   try {
     if (!tape.pair || Date.now() >= (tape.due.discover || 0)) {   // re-check the deepest pool every 20 s so a migration (e.g. to PumpSwap) is followed
@@ -305,14 +329,13 @@ async function fetchTick(tape, mint) {   // one DexScreener poll, parsed; null a
     raw ??= tape.pair ? await F.dexPair(tape.pair) : null;
   } catch (e) {
     if (S.mint === mint) setState({ status: e.status === 429 ? 'ratelimited' : 'stale', health: F.health() });
-    return null;
+    return false;
   }
-  if (S.mint !== mint) return null;   // user switched coins mid-request
-  if (!raw && tape.pair && S.data) { setState({ status: 'stale', health: F.health() }); return null; }   // a blank reply for a coin we already follow: keep the last data
+  if (S.mint !== mint) return false;   // user switched coins mid-request
+  if (!raw && tape.pair && S.data) { setState({ status: 'stale', health: F.health() }); return false; }   // a blank reply for a coin we already follow: keep the last data
   if (!raw) {
     // Not indexed yet: put the price tap in guess mode, so the open terminal can still drive the chart while we wait.
     if (activeTabId.id != null) chrome.tabs.sendMessage(activeTabId.id, { type: 'PAGE_ANCHOR', mint, price: 0 }).catch(() => {});
-    setState({ status: 'nodata', signal: null, data: null, reasons: [], health: F.health() });
     return null;
   }
   const d = F.parse(raw), now = Date.now();
@@ -320,33 +343,45 @@ async function fetchTick(tape, mint) {   // one DexScreener poll, parsed; null a
   return d;
 }
 async function refresh(lite = false) {
-  if (busy) return;
-  busy = true;
+  // A lite re-price may run while a full pass is waiting on the network, so the panel keeps following the open tab
+  // during a slow poll; never two of the same kind at once. A request that lands while the other kind is evaluating
+  // is kept (`liteAgain`) and runs as soon as that pass ends, so the newest page tick is never dropped.
+  if (lite) {
+    if (liteBusy || (busy && !fetching)) { liteAgain = true; return; }
+    liteBusy = true;
+  } else {
+    if (busy) return;
+    busy = true;
+  }
   try {
     const mint = S.mint, tape = tapeFor(mint);
     let d = null, now = 0;
-    if (lite && tape.lastD) {
-      // The page's own price moved: re-price without touching the APIs. The substituted price and market cap
-      // must sit inside the same sanity window the engine applies to page ticks, so the panel never shows a
-      // price the engine itself would have rejected.
-      const fresh = tape.pageTicks.length ? tape.pageTicks[tape.pageTicks.length - 1][1] : 0, base0 = tape.lastD;
-      if (fresh > 0 && base0.price > 0 && fresh / base0.price <= 1.4 && fresh / base0.price >= 0.7)
-        d = { ...base0, price: fresh, mc: base0.mc ? base0.mc * fresh / base0.price : base0.mc };
-      else d = base0;
+    if (lite) {
+      // The page's own price moved: re-price without touching the APIs (before the first index the page-only pass runs instead).
       now = Date.now();
+      if (!tape.lastD) { pageOnlyPass(tape, mint); return; }
+      d = pagePriced(tape.lastD, tape, now);
       if (d.price !== tape.lastPrice) { tape.lastPrice = d.price; tape.priceChangedAt = now; }   // keep the quiet-price warning honest
     } else {
-      d = await fetchTick(tape, mint);
-      if (!d) { pageOnlyPass(tape, mint); return; }   // not indexed yet: the terminal's own price can still run the chart
+      fetching = true;
+      try { d = await fetchTick(tape, mint); } finally { fetching = false; }
+      if (!d) {   // null: no pool indexed yet; false: a failure state was set and the last data stays
+        if (d === null && S.mint === mint && !tape.pair && !tape.lastD) {
+          if (pageOnlyPass(tape, mint)) return;   // the terminal's own price can still run the chart while the indexers catch up
+          setState({ status: 'nodata', signal: null, data: null, reasons: [], health: F.health() });
+        }
+        return;
+      }
       now = Date.now();
       tape.lastD = d;
       tape.okAt = now;
-      if (d.price !== tape.lastPrice) { tape.lastPrice = d.price; tape.priceChangedAt = now; }
       const lt = tape.ticks[tape.ticks.length - 1];
       if (!lt || lt[1] !== d.price || now - lt[0] >= 4000) { tape.ticks.push([now, d.price]); if (tape.ticks.length > 900) tape.ticks.splice(0, tape.ticks.length - 900); }
       const ll = tape.liqs[tape.liqs.length - 1];
       if (!ll || now - ll[0] >= 5000) { tape.liqs.push([now, d.liq]); if (tape.liqs.length > 180) tape.liqs.shift(); }
       tape.lastLiq = d.liq;
+      d = pagePriced(d, tape, now);   // the open tab's fresher read drives the panel, as in a lite pass (no snap back to the older API price)
+      if (d.price !== tape.lastPrice) { tape.lastPrice = d.price; tape.priceChangedAt = now; }
     }
     maybe(tape, 'trades', cfg.flowEvery * 1000, () => pullTrades(tape));
     maybe(tape, 'candles', 60000, () => pullCandles(tape));   // minute bars polled once a minute: no information lost, one GT call a minute freed
@@ -363,9 +398,10 @@ async function refresh(lite = false) {
       const prevPeak = await peakOf(mint), h = holdEval(base, d, hold, prevPeak, cfg, now, tape.mem.hold);
       if (h.hold.peak > prevPeak) { peakCache[mint] = h.hold.peak; chrome.storage.local.set({ ['peak_' + mint]: h.hold.peak }); }
       sig = h.signal; reasons = [...h.reasons.map(txt => ({ txt })), ...base.why.slice(0, 4)]; holdInfo = h.hold; levels = h.levels;
-      if (hold.paper && sig === 'SELL') {   // the autopilot's own position: book the trade and free the hold
+      if (hold.paper && sig === 'SELL' && holdCache[mint] === hold) {   // the autopilot's own position: book the trade and free the hold
+        holdCache[mint] = null;   // freed before any await, so an overlapping lite pass cannot book the same exit twice
         await ensurePaper(); paperClose(P, mint, d.mc, h.hold.exitImp, now, hold); await savePaper();
-        holdCache[mint] = null; chrome.storage.local.remove(['hold_' + mint, 'peak_' + mint]).catch(() => {});
+        chrome.storage.local.remove(['hold_' + mint, 'peak_' + mint]).catch(() => {});
       }
     } else {
       tape.mem.hold = {};
@@ -401,7 +437,15 @@ async function refresh(lite = false) {
       priceAge: (now - tape.priceChangedAt) / 1000, pageAge: tape.pageTicks.length ? (now - tape.pageTicks[tape.pageTicks.length - 1][0]) / 1000 : null,
       health: F.health(), journal: { buy: jStats(list, 'BUY'), sell: jStats(list, 'SELL'), add: jStats(list, 'ADD') }, updated: now
     });
-  } finally { busy = false; }
+  } finally {
+    if (lite) {
+      liteBusy = false;
+      if (liteAgain && !busy) { liteAgain = false; refresh(true).catch(() => {}); }
+    } else {
+      busy = false;
+      if (liteAgain) { liteAgain = false; refresh(true).catch(() => {}); }
+    }
+  }
 }
 
 async function tick() {
@@ -458,9 +502,19 @@ chrome.storage.onChanged.addListener((c, area) => {
 chrome.runtime.onConnect.addListener(port => {
   ports.add(port);
   port.onMessage.addListener(() => {});             // pings from the panel keep the worker awake
-  port.onDisconnect.addListener(() => { ports.delete(port); if (!ports.size) { clearTimeout(timer); saveLearn(); } });
+  port.onDisconnect.addListener(() => { ports.delete(port); if (!ports.size) { clearTimeout(timer); clearTimeout(liteTimer); liteTimer = null; saveLearn(); } });
   chrome.tabs.query({ active: true, lastFocusedWindow: true }).then(([t]) => (t ? checkTab(t.id) : null)).finally(tick);
 });
+// A page tick re-prices the panel at most ~4 times a second — and never drops the newest tick: while the 250 ms
+// window is still open a trailing call runs at its end and reads whatever is on the tape then. A lite pass may run
+// while a full pass waits on the network, so the panel keeps following the page during a slow poll.
+function queueLite() {
+  if (!ports.size) return;
+  const wait = 250 - (Date.now() - lastLiteAt);
+  if (wait > 0) { if (!liteTimer) liteTimer = setTimeout(() => { liteTimer = null; queueLite(); }, wait); return; }
+  lastLiteAt = Date.now();
+  refresh(true).catch(() => {});
+}
 chrome.runtime.onMessage.addListener((m, sender, reply) => {
   if (m.type === 'PAGE' && sender.tab?.active && siteOf(m.url)) { setState({ paused: false }); setMint(coinFromUrl(m.url) || (B58.test(m.dom || '') ? m.dom : null)); }
   else if (m.type === 'COIN_DETECTED' && sender.tab?.active) setMint(m.mint);   // older page script
@@ -472,7 +526,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       if (tape) {
         const pt = tape.pageTicks ??= [], t = Math.min(+m.t || Date.now(), Date.now());
         if (!pt.length || t > pt[pt.length - 1][0]) { pt.push([t, +m.price]); if (pt.length > 90) pt.splice(0, pt.length - 90); }
-        if (ports.size && !busy && Date.now() - lastLiteAt > 250) { lastLiteAt = Date.now(); refresh(true).catch(() => {}); }   // a lite re-price up to ~4 a second, no API calls
+        queueLite();   // a lite re-price: up to ~4 a second, with a trailing call so the newest tick always lands
       }
     }
   }

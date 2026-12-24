@@ -282,9 +282,14 @@ test('paper autopilot: when a paper trade may open, and the close maths', () => 
   assert.ok(Math.abs(t.pnl - 10) < 1e-9, 'pnl ' + t.pnl);
   assert.ok(Math.abs(t.net - 9) < 1e-9, 'net subtracts the exit impact: ' + t.net);
   assert.equal(paperClose(book, 'M2', 120, 0, NOW), null, 'nothing open for M2');
+  assert.equal(paperClose(book, 'M', 110, 1, NOW + 61000, { entryMc: 100, since: NOW }), null, 'a closed trade is never booked twice (two passes on one exit)');
+  assert.equal(book.length, 1, 'a second close must not add a trade');
   const orphan = paperClose([], 'O', 90, 0.5, NOW + 5000, { entryMc: 100, since: NOW, sym: 'ORPH', sizeUsd: 100 });
   assert.ok(orphan, 'an orphan paper hold must still be booked from its own entry');
   assert.ok(Math.abs(orphan.pnl + 10) < 1e-9, 'orphan pnl ' + orphan.pnl); assert.ok(Math.abs(orphan.net + 10.5) < 1e-9, 'orphan net ' + orphan.net);
+  const orphanBook = [orphan];
+  assert.equal(paperClose(orphanBook, 'O', 95, 0.5, NOW + 9000, { entryMc: 100, since: NOW, sym: 'ORPH', sizeUsd: 100 }), null, 'the same orphan hold must never be booked twice');
+  assert.equal(orphanBook.length, 1);
   assert.equal(paperClose([], 'X', 90, 0, NOW, {}), null, 'an orphan with no entry data cannot be booked');
   assert.equal(paperShouldOpen('M', book, null, 'BUY', cfgA, NOW + 120000), false, 'cooldown after a close');
   assert.equal(paperShouldOpen('M', book, null, 'BUY', cfgA, NOW + 60000 + 10 * 60000 + 1), true, 'cooldown expires');

@@ -48,7 +48,8 @@ setInterval(check, 500);
 
 // ---------- price tap: the open tab's own price display ----------
 const PRICE_RE = /^\$?\s?(\d{1,3}(?:,\d{3})*(?:\.\d+)?|\d+(?:\.\d+)?)$/;
-let anchor = null, locked = null, lastSent = 0, lastVal = null, scanPending = 0;
+const TICK_MS = 250;   // at most ~4 ticks a second; a change inside the window is sent when it ends (a trailing call), never dropped
+let anchor = null, locked = null, lastSent = 0, lastVal = null, scanPending = 0, queued = 0;
 const cand = new Map();   // guess mode: elements seen changing, until one qualifies as the price
 const val = t => { const m = PRICE_RE.exec(String(t).trim()); if (!m) return null; const n = +m[0].replace(/[$,\s]/g, ''); return n > 0 ? n : null; };
 const near = (n, a) => a > 0 && n >= 0.7 * a && n <= 1.4 * a;
@@ -57,11 +58,19 @@ const guessOk = n => n > 0 && !!anchor && anchor.price === 0 && Date.now() - anc
 function tap(el) {   // read the locked element again; unlock when it stops holding a plausible price
   const n = val(el.textContent), a = anchor?.price || 0;
   if (n == null || (a > 0 ? !near(n, a) : !guessOk(n))) { locked = null; lastVal = null; return; }
-  const now = Date.now();
-  if (n !== lastVal && now - lastSent >= 250) {
-    lastVal = n; lastSent = now;
-    try { chrome.runtime.sendMessage({ type: 'PAGE_TICK', mint: locked.mint, price: n, t: now }).catch(() => {}); } catch (e) {}
+  if (n === lastVal) return;
+  const now = Date.now(), wait = lastSent + TICK_MS - now;
+  if (wait > 0) {   // inside the throttle window: send the newest value when it ends instead of dropping it
+    if (!queued) queued = setTimeout(() => { queued = 0; try { tapEl(); } catch (e) {} }, wait);
+    return;
   }
+  lastVal = n; lastSent = now;
+  try { chrome.runtime.sendMessage({ type: 'PAGE_TICK', mint: locked.mint, price: n, t: now }).catch(() => {}); } catch (e) {}
+}
+function tapEl() {   // the locked element: drop the lock if it left the page, else read it
+  if (!locked) return;
+  if (!document.contains(locked.el)) { locked = null; lastVal = null; return; }
+  tap(locked.el);
 }
 function consider(el) {
   if (locked || !el || el.nodeType !== 1 || !document.contains(el)) return;
@@ -84,7 +93,7 @@ function consider(el) {
 }
 function scanFrom(records) {
   if (!anchor || Date.now() - anchor.at > 15000) { locked = null; return; }   // no fresh anchor: do not guess
-  if (locked) { if (!document.contains(locked.el)) { locked = null; lastVal = null; } else tap(locked.el); return; }
+  if (locked) { tapEl(); return; }
   const els = new Set();
   for (const r of records || []) {
     if (r.type === 'characterData' && r.target?.parentElement) els.add(r.target.parentElement);
@@ -95,6 +104,11 @@ function scanFrom(records) {
   for (const el of els) { if (++seen > 300 || locked) break; consider(el); }
 }
 const priceObs = new MutationObserver(rs => {
+  if (locked) {   // a locked price is read the moment its own text changes: tap() throttles sends and carries the newest value with a trailing call
+    if (rs.some(r => locked.el.contains(r.target))) { try { tapEl(); } catch (e) {} }
+    else if (!document.contains(locked.el)) { locked = null; lastVal = null; }
+    if (locked) return;
+  }
   if (scanPending) return;
   scanPending = setTimeout(() => { scanPending = 0; try { scanFrom(rs); } catch (e) {} }, 150);
 });

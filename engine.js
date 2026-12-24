@@ -454,9 +454,9 @@ export function paperClose(book, mint, exitMc, exitImp, now, fallback = {}) {
   let t = book.find(x => x.mint === mint && x.close == null);
   if (!t && !(exitMc > 0)) return null;
   if (!t) {   // an orphan paper hold (no book entry): book it from the hold's own record, so the exit is still recorded
-    const entryMc = +fallback.entryMc || 0;
-    if (!(entryMc > 0)) return null;
-    t = { mint, sym: fallback.sym || '?', t: +fallback.since || now, entryMc, sizeUsd: +fallback.sizeUsd || null, why: 'opened outside the book', close: null, exitMc: null, pnl: null, net: null };
+    const entryMc = +fallback.entryMc || 0, since = +fallback.since || now;
+    if (!(entryMc > 0) || book.some(x => x.mint === mint && x.close != null && x.t === since)) return null;   // this hold was already booked (a second pass) — never twice
+    t = { mint, sym: fallback.sym || '?', t: since, entryMc, sizeUsd: +fallback.sizeUsd || null, why: 'opened outside the book', close: null, exitMc: null, pnl: null, net: null };
     book.push(t);
   }
   t.close = now; t.exitMc = exitMc;
